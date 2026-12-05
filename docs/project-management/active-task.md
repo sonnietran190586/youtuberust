@@ -18,7 +18,7 @@
 
 - `scripts/verify.ps1 -Build` passed for v0.2.16; APK SHA256: `B686D61A40F436997BE6EEF0E0D1CBE6B44AA1B99E92C4E1FDB93F7643F41616`.
 - Installed on Vivo V2511. The player returned to the saved position after reload; the user confirmed it no longer jumps back to the older URL position.
-- Earlier manual device reports and screenshots are retained in the versioned `output/` folders locally.
+- Temporary captures, old APK versions, and build caches have been removed; `output/` retains only the v0.2.16 APK and its release note.
 
 ## Remaining watch-out
 

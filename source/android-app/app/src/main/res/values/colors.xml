@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="yr_bg">#0F0F0F</color>
+    <color name="yr_surface">#181818</color>
+    <color name="yr_accent">#FF3B30</color>
+</resources>

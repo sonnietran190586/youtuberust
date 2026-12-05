@@ -1,0 +1,2490 @@
+(() => {
+  try {
+    if (!location.hostname.endsWith('youtube.com')) return;
+    if (window.__youtubeRustAppUiInstalled) return;
+    window.__youtubeRustAppUiInstalled = true;
+
+    const DEFAULT_SETTINGS = {
+      language: 'system', // 'system' | 'vi' | 'en'
+      adblockEnabled: true,
+      sponsorBlockEnabled: true,
+      sponsorBlockCategories: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro'],
+      customBlockedSelectors: [],
+      pauseToBgPlay: true,
+      controlsAutoHide15s: true,
+      fullscreenGestures: true,
+      autoCropBlackBars: true,
+      hideOpenAppBtn: true,
+      nativeShareSheet: true,
+      videoEffect: 'off',
+      qualityWifi: 'auto',
+      qualityMobile: 'auto',
+      ytNotificationsEnabled: false,
+      alEnabled: true,
+      alSaveMode: true,
+      newUiPlayer: false,
+      videoShadowSize: 28,
+      videoShadowOpacity: 50,
+      alBlur: 30,
+      alEdge: 12,
+      alSpread: 35,
+      alSpreadFadeStart: 15,
+      alSpreadFadeCurve: 35,
+      alFrameFading: 35,
+      alFlickerReduction: 20,
+      alFrameBlending: true,
+      alFrameBlendingSmoothness: 80,
+      alDirTop: true,
+      alDirRight: true,
+      alDirBottom: true,
+      alDirLeft: true,
+      alBrightness: 100,
+      alContrast: 100,
+      alVibrance: 100,
+      alSaturation: 115,
+      alFpsLimit: 30,
+      alEnergySaver: true,
+      alDebanding: 30,
+    };
+
+    const FLOAT_PICKER_STORAGE_KEY = '__yr_float_picker';
+
+    let appSettings = { ...DEFAULT_SETTINGS };
+    let settingsOpen = false;
+    let settingsPage = 'home';
+    let alTab = 'general';
+    let qualityTab = 'wifi';
+    let lastNotiCheckStatus = '';
+    let pickerActive = false;
+    let pickerChain = [];
+    let pickerIndex = 0;
+    const diagnosticErrors = [];
+    const diagnosticEvents = [];
+    const recordDiagnosticEvent = (type, detail = {}) => {
+      diagnosticEvents.push({ at: Date.now(), type, ...detail });
+      if (diagnosticEvents.length > 400) diagnosticEvents.shift();
+    };
+    window.__yrRecordDiagnosticEvent = recordDiagnosticEvent;
+    const redactDiagnosticText = (value) => String(value || '')
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]')
+      .replace(/(authorization|cookie|set-cookie|sapisidhash|access_token|refresh_token)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[REDACTED]')
+      .replace(/([?&](?:token|auth|key|session|sig)=)[^&\s]+/gi, '$1[REDACTED]')
+      .slice(0, 800);
+    ['warn','error'].forEach((level) => {
+      const original = console[level]?.bind(console);
+      if (!original) return;
+      console[level] = (...args) => {
+        const message = args.map((arg) => arg instanceof Error ? `${arg.name}: ${arg.message}` : typeof arg === 'string' || typeof arg === 'number' || typeof arg === 'boolean' ? String(arg) : Object.prototype.toString.call(arg)).join(' ');
+        recordDiagnosticEvent(`console:${level}`, { message: redactDiagnosticText(message) });
+        original(...args);
+      };
+    });
+    const attachMediaDiagnostics = () => {
+      const video = document.querySelector('video.html5-main-video,video');
+      if (!video || video.__yrDiagnosticsAttached) return;
+      video.__yrDiagnosticsAttached = true;
+      const capture = (type) => {
+        const ranges = video.buffered;
+        const end = ranges.length ? ranges.end(ranges.length - 1) : 0;
+        recordDiagnosticEvent(`media:${type}`, {
+          time: Number.isFinite(video.currentTime) ? Math.round(video.currentTime * 10) / 10 : null,
+          duration: Number.isFinite(video.duration) ? Math.round(video.duration) : null,
+          bufferedAhead: Math.max(0, Math.round((end - video.currentTime) * 10) / 10),
+          readyState: video.readyState, networkState: video.networkState, paused: video.paused,
+          playbackRate: video.playbackRate, size: `${video.videoWidth}x${video.videoHeight}`
+        });
+      };
+      ['play','playing','pause','waiting','stalled','suspend','emptied','abort','error','loadstart','loadedmetadata','canplay','canplaythrough','seeking','seeked','ratechange','ended','progress'].forEach((type) => video.addEventListener(type, () => capture(type)));
+      capture('attached');
+    };
+    document.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('#movie_player,video,button') : null;
+      if (target) recordDiagnosticEvent('player:tap', { target: `${target.tagName.toLowerCase()}${target.id ? `#${target.id}` : ''}.${Array.from(target.classList || []).slice(0, 3).join('.')}` });
+    }, true);
+    const recordPlayerInput = (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const point = event.touches?.[0] || event.changedTouches?.[0] || event;
+      const player = document.querySelector('#movie_player, #player-container-id, video');
+      const rect = player?.getBoundingClientRect();
+      const insidePlayer = Boolean(
+        target?.closest('#movie_player, #player-container-id, video') ||
+        (rect && point && point.clientX >= rect.left && point.clientX <= rect.right && point.clientY >= rect.top && point.clientY <= rect.bottom)
+      );
+      if (!insidePlayer) return;
+      const overlay = document.getElementById('player-control-overlay');
+      const overlayStyle = overlay ? getComputedStyle(overlay) : null;
+      recordDiagnosticEvent(`player:input:${event.type}`, {
+        target: target ? `${target.tagName.toLowerCase()}${target.id ? `#${target.id}` : ''}.${Array.from(target.classList || []).slice(0, 3).join('.')}` : 'non-element',
+        x: Math.round(((point?.clientX || 0) / Math.max(1, innerWidth)) * 100),
+        y: Math.round(((point?.clientY || 0) / Math.max(1, innerHeight)) * 100),
+        overlayClasses: String(overlay?.className || '').slice(0, 120),
+        overlayDisplay: overlayStyle?.display || 'missing',
+        overlayVisibility: overlayStyle?.visibility || 'missing',
+        overlayOpacity: overlayStyle?.opacity || 'missing',
+      });
+    };
+    ['pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach((type) => {
+      document.addEventListener(type, recordPlayerInput, true);
+    });
+    window.addEventListener('online', () => recordDiagnosticEvent('network:online'));
+    window.addEventListener('offline', () => recordDiagnosticEvent('network:offline'));
+    document.addEventListener('visibilitychange', () => recordDiagnosticEvent('page:visibility', { state: document.visibilityState }));
+    document.addEventListener('fullscreenchange', () => recordDiagnosticEvent('player:fullscreen', { active: Boolean(document.fullscreenElement) }));
+    try {
+      if (window.PerformanceObserver) {
+        const po = new PerformanceObserver((list) => list.getEntries().forEach((entry) => recordDiagnosticEvent('main-thread:long-task', { durationMs: Math.round(entry.duration) })));
+        po.observe({ type: 'longtask', buffered: true });
+      }
+    } catch (_) {}
+    window.addEventListener('error', (event) => {
+      diagnosticErrors.push({ type: 'error', message: redactDiagnosticText(event.message), source: redactDiagnosticText((String(event.filename || '').split('/').pop() || '')), line: Number(event.lineno) || 0, at: Date.now() });
+      if (diagnosticErrors.length > 100) diagnosticErrors.shift();
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+      diagnosticErrors.push({ type: 'rejection', message: redactDiagnosticText(event.reason?.message || event.reason), at: Date.now() });
+      if (diagnosticErrors.length > 100) diagnosticErrors.shift();
+    });
+
+    // --- Language / i18n ---
+    const getSystemLanguage = () => {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.getSystemLanguage === 'function') {
+          const code = String(window.AndroidBridge.getSystemLanguage() || '').toLowerCase();
+          return code === 'vi' ? 'vi' : 'en';
+        }
+      } catch (_) {}
+      return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en';
+    };
+
+    const getEffectiveLang = () => {
+      if (appSettings.language === 'vi') return 'vi';
+      if (appSettings.language === 'en') return 'en';
+      return getSystemLanguage();
+    };
+
+    const isEn = () => getEffectiveLang() === 'en';
+    const tr = (vi, en) => (isEn() ? en : vi);
+
+    const getVideoEffectPresets = () => [
+      {
+        id: 'off',
+        label: tr('Tắt (Mặc định)', 'Off (Default)'),
+        desc: tr('Hiển thị video gốc không qua bộ lọc', 'Show original video without filters'),
+      },
+      {
+        id: 'enhance_low',
+        label: tr('Enhance · Nhẹ', 'Enhance · Low'),
+        desc: tr('Tăng nét nhẹ, màu tươi tự nhiên (0.33)', 'Subtle sharpening & natural colors (0.33)'),
+      },
+      {
+        id: 'enhance_med',
+        label: tr('Enhance · Vừa', 'Enhance · Medium'),
+        desc: tr('Cân bằng độ nét, tương phản và màu sắc (0.67)', 'Balanced clarity, contrast & color (0.67)'),
+      },
+      {
+        id: 'enhance_high',
+        label: tr('Enhance · Mạnh', 'Enhance · High'),
+        desc: tr('Tăng cường tối đa độ nét & tương phản (1.0)', 'Maximum sharpness & contrast boost (1.0)'),
+      },
+      {
+        id: 'vivid',
+        label: tr('Vivid Colors', 'Vivid Colors'),
+        desc: tr('Làm rực rỡ màu sắc video', 'Boosts video color vibrancy'),
+      },
+      {
+        id: 'sharpen',
+        label: tr('Sharpen', 'Sharpen'),
+        desc: tr('Tăng độ sắc nét chi tiết hình ảnh (0.7)', 'Enhances fine image detail (0.7)'),
+      },
+    ];
+
+    const getQualityModeOptions = () => [
+      {
+        id: 'auto',
+        label: tr('Tự động (Ưu tiên cao nhất)', 'Auto (Prefer highest)'),
+        desc: tr('Chọn độ phân giải cao nhất, tự hạ khi mạng lag', 'Starts at highest quality, drops if buffering'),
+      },
+      {
+        id: 'highest',
+        label: tr('Cao nhất cố định', 'Always highest'),
+        desc: tr('Luôn giữ độ phân giải cao nhất có thể', 'Always locks to the highest available quality'),
+      },
+    ];
+
+    const getSbCategoryLabels = () => [
+      {
+        id: 'sponsor',
+        label: tr('Tài trợ', 'Sponsor'),
+        desc: tr('Đoạn quảng cáo được trả tiền', 'Paid promotion & sponsorships'),
+        color: '#00d400',
+      },
+      {
+        id: 'selfpromo',
+        label: tr('Tự quảng cáo', 'Self-promotion'),
+        desc: tr('Giới thiệu kênh, merch, donate', 'Channel plugs, merch, donations'),
+        color: '#ffff00',
+      },
+      {
+        id: 'interaction',
+        label: tr('Nhắc tương tác', 'Interaction reminder'),
+        desc: tr('Nhắc Like, Subscribe, bật chuông', 'Reminders to like, subscribe, follow'),
+        color: '#cc00ff',
+      },
+      {
+        id: 'intro',
+        label: 'Intro',
+        desc: tr('Mở đầu / hoạt ảnh giới thiệu', 'Intro sequence / intermission'),
+        color: '#00ffff',
+      },
+      {
+        id: 'outro',
+        label: 'Outro',
+        desc: tr('Màn hình kết thúc / credit', 'Endcards & credits'),
+        color: '#3b82f6',
+      },
+      {
+        id: 'preview',
+        label: tr('Xem trước / Tóm tắt', 'Preview / Recap'),
+        desc: tr('Recap hoặc preview đoạn sau', 'Summary or upcoming highlight clip'),
+        color: '#008fd6',
+      },
+      {
+        id: 'filler',
+        label: tr('Nói lan man', 'Filler tangent'),
+        desc: tr('Ngoại đề không thuộc nội dung chính', 'Off-topic jokes or tangents'),
+        color: '#a855f7',
+      },
+      {
+        id: 'music_offtopic',
+        label: tr('Ngoài âm nhạc (MV)', 'Non-music section'),
+        desc: tr('Thoại / cảnh không có nhạc trong MV', 'Non-music dialogue or scenes in music videos'),
+        color: '#ff9900',
+      },
+      {
+        id: 'exclusive_access',
+        label: tr('Độc quyền / Quà tặng', 'Exclusive access'),
+        desc: tr('Giới thiệu sản phẩm được tài trợ', 'Free product or early-access showcase'),
+        color: '#10b981',
+      },
+    ];
+
+    const isFloatPickerEnabled = () => {
+      try {
+        return sessionStorage.getItem(FLOAT_PICKER_STORAGE_KEY) === '1';
+      } catch (_) {
+        return false;
+      }
+    };
+
+    const setFloatPickerEnabled = (enabled) => {
+      try {
+        if (enabled) sessionStorage.setItem(FLOAT_PICKER_STORAGE_KEY, '1');
+        else sessionStorage.removeItem(FLOAT_PICKER_STORAGE_KEY);
+      } catch (_) {}
+      syncFloatPicker();
+    };
+
+    const loadSettingsFromBridge = () => {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.getAppSettingsJson === 'function') {
+          const raw = window.AndroidBridge.getAppSettingsJson();
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            delete parsed.alHideInPip;
+            delete parsed.alwaysShowBar;
+            appSettings = { ...DEFAULT_SETTINGS, ...parsed };
+          }
+        }
+      } catch (_) {}
+      applySettingsToRuntime();
+    };
+
+    const saveSettings = () => {
+      delete appSettings.alHideInPip;
+      delete appSettings.alwaysShowBar;
+      applySettingsToRuntime();
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.saveAppSettingsJson === 'function') {
+          window.AndroidBridge.saveAppSettingsJson(JSON.stringify(appSettings));
+        }
+      } catch (_) {}
+    };
+
+    const applyCustomBlockedCss = () => {
+      const id = '__yr_custom_block_css';
+      let style = document.getElementById(id);
+      const list = Array.isArray(appSettings.customBlockedSelectors)
+        ? appSettings.customBlockedSelectors.filter(Boolean)
+        : [];
+      if (list.length === 0) {
+        if (style) style.remove();
+        return;
+      }
+      const root = document.head || document.documentElement;
+      if (!root) return;
+      if (!style) {
+        style = document.createElement('style');
+        style.id = id;
+        root.appendChild(style);
+      }
+      style.textContent = `${list.join(', ')} { display: none !important; }`;
+    };
+
+    const applySettingsToRuntime = () => {
+      window.__yrLang = getEffectiveLang();
+      window.__yrHideOpenAppBtn = appSettings.hideOpenAppBtn !== false;
+
+      window.__yrAdblockEnabled = appSettings.adblockEnabled !== false;
+      if (typeof window.__yrSetAdblockEnabledLocal === 'function') {
+        window.__yrSetAdblockEnabledLocal(window.__yrAdblockEnabled);
+      }
+      if (window.AndroidBridge && typeof window.AndroidBridge.setAdblockEnabled === 'function') {
+        window.AndroidBridge.setAdblockEnabled(window.__yrAdblockEnabled);
+      }
+
+      window.__yrSponsorBlockEnabled = appSettings.sponsorBlockEnabled !== false;
+      window.__yrSponsorBlockCategories = Array.isArray(appSettings.sponsorBlockCategories)
+        ? appSettings.sponsorBlockCategories
+        : DEFAULT_SETTINGS.sponsorBlockCategories.slice();
+      if (typeof window.__yrRefreshSponsorBlock === 'function') {
+        window.__yrRefreshSponsorBlock();
+      }
+      window.__yrPauseToBgPlayEnabled = appSettings.pauseToBgPlay !== false;
+      window.__yrAutoHideControls15s = appSettings.controlsAutoHide15s !== false;
+      window.__yrNativeShareEnabled = appSettings.nativeShareSheet !== false;
+      if (
+        window.AndroidBridge &&
+        typeof window.AndroidBridge.setFullscreenGesturesEnabled === 'function'
+      ) {
+        window.AndroidBridge.setFullscreenGesturesEnabled(appSettings.fullscreenGestures !== false);
+      }
+      if (typeof window.__yrApplyVideoEffect === 'function') {
+        window.__yrApplyVideoEffect(appSettings.videoEffect || 'off');
+      } else {
+        window.__yrVideoEffect = appSettings.videoEffect || 'off';
+      }
+      if (typeof window.__yrApplyQualityPrefs === 'function') {
+        window.__yrApplyQualityPrefs(appSettings.qualityWifi || 'auto', appSettings.qualityMobile || 'auto');
+      } else {
+        window.__yrQualityWifi = appSettings.qualityWifi || 'auto';
+        window.__yrQualityMobile = appSettings.qualityMobile || 'auto';
+      }
+      if (
+        window.AndroidBridge &&
+        typeof window.AndroidBridge.setYouTubeNotiEnabled === 'function'
+      ) {
+        window.AndroidBridge.setYouTubeNotiEnabled(Boolean(appSettings.ytNotificationsEnabled));
+      }
+      window.__yrAlEnabled = appSettings.alEnabled !== false;
+      window.__yrNewUiPlayerEnabled = Boolean(appSettings.newUiPlayer);
+      if (document.documentElement) {
+        document.documentElement.style.setProperty('--yr-shadow-size', `${Number(appSettings.videoShadowSize) || 0}px`);
+        document.documentElement.style.setProperty(
+          '--yr-shadow-opacity',
+          String(Math.max(0, Math.min(1, (Number(appSettings.videoShadowOpacity) || 0) / 100)))
+        );
+      }
+      if (typeof window.__yrApplyAmbilightSettings === 'function') {
+        window.__yrApplyAmbilightSettings(appSettings);
+      }
+      if (typeof window.__yrRefreshPlayerLayout === 'function') {
+        window.__yrRefreshPlayerLayout();
+      }
+      if (typeof window.__yrRefreshPlayerI18n === 'function') {
+        window.__yrRefreshPlayerI18n();
+      }
+      applyCustomBlockedCss();
+      refreshBarAndFloatLabels();
+    };
+
+    const ensureUiStyles = () => {
+      if (document.getElementById('__yr_ui_css')) return;
+      const root = document.head || document.documentElement;
+      if (!root) return;
+      const s = document.createElement('style');
+      s.id = '__yr_ui_css';
+      s.textContent = `
+        #__yr_bottom_bar {
+          position: fixed;
+          left: 50%;
+          transform: translateX(-50%);
+          bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+          z-index: 2147483630;
+          display: none;
+          align-items: center;
+          justify-content: center;
+          padding: 4px 6px;
+          border-radius: 999px;
+          background: rgba(20, 20, 20, 0.96);
+          border: 1px solid #343434;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+          font-family: Roboto, system-ui, -apple-system, sans-serif;
+          transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
+        }
+        #__yr_float_picker {
+          position: fixed;
+          right: 14px;
+          bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+          z-index: 2147483641;
+          display: none;
+          align-items: center;
+          gap: 2px;
+          padding: 4px 5px 4px 6px;
+          border-radius: 999px;
+          background: rgba(20, 20, 20, 0.96);
+          border: 1px solid #3A3A3A;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+          font-family: Roboto, system-ui, -apple-system, sans-serif;
+        }
+        #__yr_float_picker.above-bar {
+          bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+        }
+        .yr-float-pick {
+          height: 36px;
+          padding: 0 12px 0 10px;
+          border: 0;
+          border-radius: 999px;
+          background: #FF3B30;
+          color: #FFFFFF;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .yr-float-close {
+          width: 34px;
+          height: 34px;
+          border: 0;
+          border-radius: 999px;
+          background: transparent;
+          color: #CCCCCC;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        }
+        .yr-float-close:active {
+          background: #2C2C2C;
+        }
+        html.__yr-pip-mode #__yr_bottom_bar,
+        html.__yr-pip-mode #__yr_float_picker,
+        html.__yr-pip-mode #__yr_settings_backdrop,
+        html.__yr-pip-mode #__yr_picker_panel {
+          display: none !important;
+        }
+        .yr-bar-btn {
+          white-space: nowrap;
+          min-height: 40px;
+          border: 0;
+          border-radius: 999px;
+          background: transparent;
+          color: #F5F5F5;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          padding: 0 16px;
+          font-size: 13.5px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 140ms ease, color 140ms ease;
+        }
+        .yr-bar-btn:active {
+          background: #2B2B2B;
+        }
+        #__yr_settings_backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 2147483642;
+          background: rgba(0, 0, 0, 0.64);
+          display: none;
+          align-items: flex-end;
+          justify-content: center;
+          font-family: Roboto, system-ui, -apple-system, sans-serif;
+        }
+        #__yr_settings_sheet {
+          width: 100%;
+          max-width: 560px;
+          max-height: 84vh;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+          background: #141414;
+          color: #F2F2F2;
+          border-top-left-radius: 20px;
+          border-top-right-radius: 20px;
+          border-top: 1px solid #2E2E2E;
+          padding: 0;
+          box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.65);
+        }
+        .yr-sheet-top {
+          flex-shrink: 0;
+          padding: 10px 16px 12px;
+          background: #141414;
+          border-bottom: 1px solid #262626;
+        }
+        .yr-sheet-handle {
+          width: 36px;
+          height: 4px;
+          border-radius: 999px;
+          background: #3A3A3A;
+          margin: 0 auto 10px;
+        }
+        .yr-sheet-body {
+          flex: 1 1 auto;
+          overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+          touch-action: pan-y;
+          padding: 8px 16px calc(26px + env(safe-area-inset-bottom, 0px));
+        }
+        #__yr_settings_sheet input[type="range"] {
+          -webkit-appearance: none !important;
+          appearance: none !important;
+          width: 100% !important;
+          height: 28px !important;
+          background: transparent !important;
+          border: 0 !important;
+          border-bottom: 0 !important;
+          outline: none !important;
+          box-shadow: none !important;
+          margin: 2px 0 0 !important;
+          padding: 0 !important;
+          touch-action: pan-x !important;
+          cursor: pointer;
+        }
+        #__yr_settings_sheet input[type="range"]::-webkit-slider-runnable-track {
+          height: 6px !important;
+          border-radius: 999px !important;
+          background: linear-gradient(
+            to right,
+            #FF3B30 0%,
+            #FF3B30 var(--yr-pct, 0%),
+            #3A3A3A var(--yr-pct, 0%),
+            #3A3A3A 100%
+          ) !important;
+        }
+        #__yr_settings_sheet input[type="range"]::-webkit-slider-thumb {
+          -webkit-appearance: none !important;
+          appearance: none !important;
+          width: 18px !important;
+          height: 18px !important;
+          border-radius: 50% !important;
+          background: #FF3B30 !important;
+          border: 2px solid #FFFFFF !important;
+          margin-top: -6px !important;
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45) !important;
+        }
+        .yr-sheet-hdr {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+        .yr-sheet-title {
+          font-size: 17px;
+          font-weight: 700;
+          letter-spacing: -0.02em;
+          color: #FFFFFF;
+        }
+        .yr-close-btn {
+          width: 36px;
+          height: 36px;
+          border-radius: 999px;
+          border: 1px solid #303030;
+          background: #202020;
+          color: #F2F2F2;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .yr-section {
+          padding: 14px 0;
+          border-top: 1px solid #242424;
+        }
+        .yr-sheet-body > .yr-section:first-child {
+          border-top: 0;
+          padding-top: 6px;
+        }
+        .yr-section-title {
+          font-size: 13px;
+          font-weight: 600;
+          color: #A8A8A8;
+          letter-spacing: 0.01em;
+          margin-bottom: 10px;
+        }
+        .yr-hub-row {
+          width: 100%;
+          min-height: 60px;
+          padding: 10px 4px;
+          border: 0;
+          border-top: 1px solid #232323;
+          background: transparent;
+          color: #F2F2F2;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          text-align: left;
+          cursor: pointer;
+        }
+        .yr-sheet-body > .yr-hub-row:first-child {
+          border-top: 0;
+        }
+        .yr-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          min-height: 44px;
+          padding: 5px 0;
+        }
+        .yr-row-label {
+          font-size: 14px;
+          color: #E6E6E6;
+        }
+        .yr-row-hint {
+          font-size: 12px;
+          color: #A0A0A0;
+          margin-top: 2px;
+          line-height: 1.35;
+        }
+        .yr-toggle {
+          width: 46px;
+          height: 26px;
+          border-radius: 999px;
+          border: 1px solid #3A3A3A;
+          background: #2A2A2A;
+          position: relative;
+          flex-shrink: 0;
+          cursor: pointer;
+          transition: background 180ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .yr-toggle[data-on="true"] {
+          background: #FF3B30;
+          border-color: #FF3B30;
+        }
+        .yr-toggle-knob {
+          width: 20px;
+          height: 20px;
+          border-radius: 999px;
+          background: #FFFFFF;
+          position: absolute;
+          top: 2px;
+          left: 2px;
+          transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .yr-toggle[data-on="true"] .yr-toggle-knob {
+          transform: translateX(20px);
+        }
+        .yr-action-btn {
+          min-height: 40px;
+          padding: 0 14px;
+          border-radius: 10px;
+          border: 1px solid #353535;
+          background: #242424;
+          color: #FFFFFF;
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .yr-action-btn.primary {
+          background: #FF3B30;
+          border-color: #FF3B30;
+        }
+        #__yr_picker_highlight {
+          position: fixed;
+          z-index: 2147483640;
+          pointer-events: none;
+          border: 2px solid #FF3B30;
+          background: rgba(255, 59, 48, 0.16);
+          border-radius: 8px;
+          display: none;
+          transition: all 120ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        #__yr_picker_panel {
+          position: fixed;
+          left: 12px;
+          right: 12px;
+          bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+          z-index: 2147483644;
+          background: #141414;
+          color: #F2F2F2;
+          border: 1px solid #303030;
+          border-radius: 16px;
+          padding: 14px;
+          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+          display: none;
+          font-family: Roboto, system-ui, -apple-system, sans-serif;
+        }
+      `;
+      root.appendChild(s);
+    };
+
+    const svgIcon = (pathD, size = 18) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', String(size));
+      svg.setAttribute('height', String(size));
+      svg.style.cssText = 'fill:currentColor;flex-shrink:0;display:block;';
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', pathD);
+      svg.appendChild(p);
+      return svg;
+    };
+
+    const isYouTubeSettingsPage = () => {
+      const href = location.href.toLowerCase();
+      if (
+        location.pathname.startsWith('/account') ||
+        location.pathname.startsWith('/select_site') ||
+        href.includes('settings')
+      ) {
+        return true;
+      }
+      return Boolean(
+        document.querySelector(
+          'ytm-settings, ytd-settings-options-renderer, ytm-account-settings, .mobile-settings-page'
+        )
+      );
+    };
+
+    const getBlockedCount = () => {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.getBlockedCount === 'function') {
+          return Number(window.AndroidBridge.getBlockedCount()) || 0;
+        }
+      } catch (_) {}
+      return 0;
+    };
+
+    const isFullscreenOrPipNow = () =>
+      Boolean(
+        document.fullscreenElement ||
+          document.documentElement.classList.contains('__yr-pip-mode') ||
+          document.documentElement.classList.contains('__yr-fs')
+      );
+
+    const isBottomBarAllowedNow = () => {
+      if (isFullscreenOrPipNow()) return false;
+      if (pickerActive || settingsOpen) return false;
+      return isYouTubeSettingsPage();
+    };
+
+    const isFloatPickerAllowedNow = () => {
+      if (!isFloatPickerEnabled()) return false;
+      if (isFullscreenOrPipNow()) return false;
+      if (pickerActive || settingsOpen) return false;
+      return true;
+    };
+
+    const refreshBarAndFloatLabels = () => {
+      const setLbl = document.getElementById('__yr_bar_set_lbl');
+      if (setLbl) setLbl.textContent = tr('Tùy chỉnh YoutubeRust', 'Customize YoutubeRust');
+
+      const floatLbl = document.getElementById('__yr_float_pick_lbl');
+      if (floatLbl) floatLbl.textContent = tr('Chọn vùng', 'Pick area');
+      const floatClose = document.getElementById('__yr_float_close_btn');
+      if (floatClose) floatClose.setAttribute('aria-label', tr('Ẩn nút chọn vùng', 'Hide blocker button'));
+
+      const pTitle = document.getElementById('__yr_picker_title');
+      if (pTitle) pTitle.textContent = tr('Chạm vào phần tử muốn ẩn trên màn hình', 'Tap any element on screen to hide it');
+      const pSliderLbl = document.getElementById('__yr_picker_slider_lbl');
+      if (pSliderLbl) pSliderLbl.textContent = tr('Phạm vi vùng', 'Scope');
+      const pCancel = document.getElementById('__yr_picker_cancel');
+      if (pCancel) pCancel.textContent = tr('Hủy', 'Cancel');
+      const pConfirm = document.getElementById('__yr_picker_confirm');
+      if (pConfirm) pConfirm.textContent = tr('Chặn vùng này', 'Block element');
+    };
+
+    const syncFloatPicker = () => {
+      ensureUiStyles();
+      let pill = document.getElementById('__yr_float_picker');
+      if (!pill && document.body) {
+        pill = document.createElement('div');
+        pill.id = '__yr_float_picker';
+
+        const pickBtn = document.createElement('button');
+        pickBtn.type = 'button';
+        pickBtn.id = '__yr_float_pick_btn';
+        pickBtn.className = 'yr-float-pick';
+        pickBtn.appendChild(
+          svgIcon(
+            'M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z',
+            16
+          )
+        );
+        const lbl = document.createElement('span');
+        lbl.id = '__yr_float_pick_lbl';
+        lbl.textContent = tr('Chọn vùng', 'Pick area');
+        pickBtn.appendChild(lbl);
+        pickBtn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          startTouchElementPicker();
+        };
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.id = '__yr_float_close_btn';
+        closeBtn.className = 'yr-float-close';
+        closeBtn.setAttribute('aria-label', tr('Ẩn nút chọn vùng', 'Hide blocker button'));
+        closeBtn.appendChild(
+          svgIcon(
+            'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+            16
+          )
+        );
+        closeBtn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setFloatPickerEnabled(false);
+        };
+
+        pill.appendChild(pickBtn);
+        pill.appendChild(closeBtn);
+        document.body.appendChild(pill);
+      }
+
+      if (!pill) return;
+      const show = isFloatPickerAllowedNow();
+      pill.style.display = show ? 'inline-flex' : 'none';
+      if (show) {
+        pill.classList.toggle('above-bar', isBottomBarAllowedNow());
+      }
+    };
+
+    const syncBottomBar = () => {
+      ensureUiStyles();
+      let bar = document.getElementById('__yr_bottom_bar');
+      if (!bar && document.body) {
+        bar = document.createElement('div');
+        bar.id = '__yr_bottom_bar';
+
+        const setBtn = document.createElement('button');
+        setBtn.type = 'button';
+        setBtn.className = 'yr-bar-btn';
+        setBtn.appendChild(
+          svgIcon(
+            'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
+            18
+          )
+        );
+        const setLabel = document.createElement('span');
+        setLabel.id = '__yr_bar_set_lbl';
+        setLabel.textContent = tr('Tùy chỉnh YoutubeRust', 'Customize YoutubeRust');
+        setBtn.appendChild(setLabel);
+        setBtn.onclick = () => openSettingsSheet('home');
+
+        bar.appendChild(setBtn);
+        document.body.appendChild(bar);
+      }
+
+      if (!bar) return;
+      const visible = isBottomBarAllowedNow();
+      bar.style.display = visible ? 'inline-flex' : 'none';
+      syncFloatPicker();
+    };
+
+    const closeInfoMenu = () => {
+      document.getElementById('__yr_info_menu')?.remove();
+      document.getElementById('__yr_report_dialog')?.remove();
+    };
+
+    const openReportDialog = () => {
+      closeInfoMenu();
+      const overlay = document.createElement('div');
+      overlay.id = '__yr_report_dialog';
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#000a;display:flex;align-items:center;justify-content:center;padding:18px;font:14px Roboto,system-ui,sans-serif;color:#fff';
+      const card = document.createElement('div');
+      card.style.cssText = 'width:min(540px,100%);max-height:85vh;overflow:auto;background:#171717;border:1px solid #444;border-radius:16px;padding:18px;box-shadow:0 12px 42px #0009';
+      const title = document.createElement('div');
+      title.textContent = tr('Báo lỗi','Report a problem');
+      title.style.cssText = 'font-size:18px;font-weight:700;margin-bottom:8px';
+      const hint = document.createElement('div');
+      hint.textContent = tr('Mô tả lỗi. DOM và lỗi JavaScript gần đây sẽ được lưu trên điện thoại, không gửi lên mạng.','Describe the issue. The DOM and recent JavaScript errors will be saved on this phone and not uploaded.');
+      hint.style.cssText = 'color:#bbb;font-size:13px;line-height:1.45;margin-bottom:12px';
+      const note = document.createElement('textarea');
+      note.id = '__yr_report_note';
+      note.placeholder = tr('Ví dụ: nút phát không phản hồi…','For example: the play button stopped responding…');
+      note.style.cssText = 'box-sizing:border-box;width:100%;height:96px;resize:vertical;border:1px solid #444;border-radius:10px;background:#101010;color:#fff;padding:10px;font:14px Roboto,system-ui,sans-serif';
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:14px';
+      const makeButton = (label) => { const b=document.createElement('button'); b.type='button'; b.textContent=label; b.style.cssText='border:0;border-radius:9px;padding:10px 14px;background:#333;color:#fff;font-weight:600'; return b; };
+      const cancel = makeButton(tr('Hủy','Cancel'));
+      cancel.onclick = () => overlay.remove();
+      const save = makeButton(tr('Lưu báo cáo','Save report'));
+      save.style.background = '#c5221f';
+      save.onclick = () => {
+        const video = document.querySelector('video.html5-main-video,video');
+        const clone = document.documentElement.cloneNode(true);
+        clone.querySelectorAll('script').forEach((el) => el.remove());
+        clone.querySelectorAll('input,textarea').forEach((el) => { el.removeAttribute('value'); el.textContent=''; });
+        let dom = clone.outerHTML.replace(/(SAPISID|APISID|SID|HSID|SSID|AUTHORIZATION|SAPISIDHASH)(\s*[:=]\s*)[^\s"'<>;,]+/gi, '$1$2[REDACTED]');
+        if (dom.length > 5_000_000) dom = dom.slice(0, 5_000_000) + '<!-- DOM truncated at 5MB -->';
+        const cleanUrl = (() => { try { const u=new URL(location.href); for(const k of [...u.searchParams.keys()]) if(/token|auth|key|session|sig/i.test(k)) u.searchParams.set(k,'[REDACTED]'); return u.toString(); } catch (_) { return location.origin; } })();
+        let nativeEvents=[];
+        try { const raw=JSON.parse(window.AndroidBridge?.getNativeDiagnosticEvents?.() || '[]'); nativeEvents=Array.isArray(raw)?raw.map((event)=>{if(typeof event!=='string')return event;try{return JSON.parse(event);}catch(_){return {type:'native:unparsed-event'};}}):[]; } catch (_) {}
+        const connection=navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        const report = { createdAt:new Date().toISOString(), note:note.value, url:cleanUrl, title:document.title, userAgent:navigator.userAgent, viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio}, page:{readyState:document.readyState,visibility:document.visibilityState,fullscreen:Boolean(document.fullscreenElement),orientation:screen.orientation?.type||'unknown'}, network:{online:navigator.onLine,effectiveType:connection?.effectiveType||'unknown'}, video:video?{currentTime:video.currentTime,duration:video.duration,paused:video.paused,readyState:video.readyState,networkState:video.networkState,bufferedAhead:video.buffered.length?Math.max(0,video.buffered.end(video.buffered.length-1)-video.currentTime):0,playbackRate:video.playbackRate,videoWidth:video.videoWidth,videoHeight:video.videoHeight}:null, errors:diagnosticErrors.slice(), events:diagnosticEvents.slice(), nativeEvents, dom };
+        let result='';
+        try { result=window.AndroidBridge?.saveDiagnosticReport(JSON.stringify(report)) || ''; } catch (_) {}
+        hint.textContent = result && !result.startsWith('error:') ? tr(`Đã lưu báo cáo ${result} trên điện thoại.`,`Saved report ${result} on this phone.`) : tr('Không lưu được báo cáo. Thử lại sau.','Could not save the report. Please try again.');
+        actions.replaceChildren(makeButton(tr('Đóng','Close')));
+        actions.firstChild.onclick=()=>overlay.remove();
+      };
+      actions.append(cancel,save); card.append(title,hint,note,actions); overlay.appendChild(card); document.body.appendChild(overlay); note.focus();
+    };
+
+    const openInfoMenu = () => {
+      if (document.getElementById('__yr_info_menu')) {
+        closeInfoMenu();
+        return;
+      }
+      const btn = document.getElementById('__yr_info_button');
+      const rect = btn ? btn.getBoundingClientRect() : null;
+      const menu = document.createElement('div');
+      menu.id = '__yr_info_menu';
+      menu.style.cssText = 'position:fixed;z-index:2147483645;min-width:216px;padding:6px;background:#202020;border:1px solid #444;border-radius:12px;box-shadow:0 8px 28px #0009;font:14px Roboto,system-ui,sans-serif;color:#fff;box-sizing:border-box';
+      const right = rect ? Math.max(8, Math.round(innerWidth - rect.right)) : 8;
+      const top = rect ? Math.min(innerHeight - 200, Math.round(rect.bottom + 4)) : 56;
+      menu.style.right = `${right}px`;
+      menu.style.top = `${Math.max(8, top)}px`;
+      const row = (label, action) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.textContent = label;
+        item.style.cssText = 'display:block;width:100%;min-height:44px;padding:11px 10px;border:0;border-radius:8px;text-align:left;background:transparent;color:#fff;font:inherit;white-space:nowrap';
+        item.onclick = (event) => { event.preventDefault(); event.stopPropagation(); closeInfoMenu(); action(); };
+        menu.appendChild(item);
+      };
+      row(tr('Chặn phần tử','Block element'), startTouchElementPicker);
+      row(tr('Báo lỗi','Report'), openReportDialog);
+      row(tr('Tải lại trang','Reload page'), () => {
+        if (window.AndroidBridge && typeof window.AndroidBridge.reloadPage === 'function') window.AndroidBridge.reloadPage();
+        else location.reload();
+      });
+      row(tr('Tùy chỉnh ứng dụng','App settings'), () => openSettingsSheet('home'));
+      document.body.appendChild(menu);
+    };
+
+    // Capture at window level so YouTube's topbar delegation cannot open its side panel.
+    window.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('#__yr_info_button') : null;
+      const menu = document.getElementById('__yr_info_menu');
+      if (menu && event.target instanceof Node && !menu.contains(event.target) && !target) closeInfoMenu();
+      if (!target) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      openInfoMenu();
+    }, true);
+
+    const syncTopbarInfoButton = () => {
+      const topbar = document.querySelector('ytm-mobile-topbar-renderer, #masthead');
+      if (!topbar || !document.body) return;
+      const search = topbar.querySelector('ytm-searchbox, ytm-searchbox-renderer, button[aria-label*="search" i], button[aria-label*="tìm kiếm" i], [role="button"][aria-label*="search" i], #search-icon');
+      const anchor = search?.closest('button, a, [role="button"]') || search;
+      let host = anchor?.parentElement || null;
+      while (host && host !== topbar) {
+        const display = getComputedStyle(host).display;
+        const rect = host.getBoundingClientRect();
+        if ((display === 'flex' || display === 'inline-flex') && rect.height > 24 && rect.height < 100) break;
+        host = host.parentElement;
+      }
+      if (!host || host === topbar) {
+        host = topbar.querySelector('.mobile-topbar-header-content-actions, .mobile-topbar-header-content, #end');
+      }
+      if (!host) return;
+      let btn = document.getElementById('__yr_info_button');
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.id = '__yr_info_button';
+        btn.type = 'button';
+        btn.setAttribute('aria-label', tr('Công cụ YoutubeRust','YoutubeRust tools'));
+        const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        icon.setAttribute('viewBox','0 0 24 24');
+        icon.setAttribute('width','24');
+        icon.setAttribute('height','24');
+        icon.setAttribute('fill','none');
+        icon.setAttribute('stroke','currentColor');
+        icon.setAttribute('stroke-width','2');
+        const iconPaths = [
+          'M4 16C4 14.8954 4.89543 14 6 14H9C10.1046 14 11 14.8954 11 16V19C11 20.1046 10.1046 21 9 21H6C4.89543 21 4 20.1046 4 19V16Z',
+          'M17.4106 14.1789C17.4474 14.1052 17.5526 14.1052 17.5894 14.1789L20.9276 20.8553C20.9609 20.9218 20.9125 21 20.8382 21H14.1618C14.0875 21 14.0391 20.9218 14.0724 20.8553L17.4106 14.1789Z',
+          'M4 6.5C4 4.567 5.567 3 7.5 3C9.433 3 11 4.567 11 6.5C11 8.433 9.433 10 7.5 10C5.567 10 4 8.433 4 6.5Z',
+        ];
+        for (const d of iconPaths) {
+          const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d',d);
+          icon.appendChild(p);
+        }
+        icon.style.cssText = 'display:block;width:24px;height:24px;flex:0 0 24px;color:currentColor;pointer-events:none;';
+        btn.appendChild(icon);
+        btn.style.cssText = 'box-sizing:border-box;flex:0 0 40px;width:40px;min-width:40px;height:40px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;color:#fff;font:700 19px/1 Roboto,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;position:relative;z-index:2147483640;';
+      }
+      if (btn.parentElement !== host || btn !== host.lastElementChild) host.appendChild(btn);
+    };
+
+    // --- Touch Element Picker with Ancestor Range Slider ---
+    const isOwnUiElement = (el) => {
+      if (!(el instanceof Element)) return true;
+      return Boolean(
+        el.closest(
+          '#__yr_bottom_bar, #__yr_float_picker, #__yr_settings_backdrop, #__yr_picker_panel, #__yr_picker_highlight, #__yr_fs_bar, #__yr_player_actions'
+        )
+      );
+    };
+
+    const buildCssSelector = (el) => {
+      if (!(el instanceof Element)) return '';
+      if (el.id && /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(el.id)) {
+        return `#${CSS.escape(el.id)}`;
+      }
+      const parts = [];
+      let cur = el;
+      while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement) {
+        let part = cur.tagName.toLowerCase();
+        const classes = Array.from(cur.classList)
+          .filter((c) => c && !c.startsWith('__yr') && c.length < 40)
+          .slice(0, 2);
+        if (classes.length) {
+          part += classes.map((c) => `.${CSS.escape(c)}`).join('');
+        }
+        parts.unshift(part);
+        if (parts.length >= 3 && (part.startsWith('ytm-') || part.startsWith('ytd-') || classes.length)) {
+          break;
+        }
+        cur = cur.parentElement;
+      }
+      return parts.join(' > ');
+    };
+
+    const updatePickerPreview = () => {
+      const highlight = document.getElementById('__yr_picker_highlight');
+      const info = document.getElementById('__yr_picker_info');
+      const target = pickerChain[pickerIndex];
+      if (!target || !highlight || !info) return;
+      const rect = target.getBoundingClientRect();
+      highlight.style.display = 'block';
+      highlight.style.left = `${Math.max(0, rect.left)}px`;
+      highlight.style.top = `${Math.max(0, rect.top)}px`;
+      highlight.style.width = `${Math.max(8, rect.width)}px`;
+      highlight.style.height = `${Math.max(8, rect.height)}px`;
+      const sel = buildCssSelector(target);
+      info.textContent = `${sel} (${Math.round(rect.width)}×${Math.round(rect.height)}px)`;
+    };
+
+    const stopTouchElementPicker = () => {
+      pickerActive = false;
+      pickerChain = [];
+      pickerIndex = 0;
+      document.removeEventListener('click', onPickerTap, true);
+      const highlight = document.getElementById('__yr_picker_highlight');
+      const panel = document.getElementById('__yr_picker_panel');
+      if (highlight) highlight.style.display = 'none';
+      if (panel) panel.style.display = 'none';
+      syncBottomBar();
+    };
+
+    const onPickerTap = (e) => {
+      if (!pickerActive) return;
+      if (isOwnUiElement(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const chain = [];
+      let cur = e.target;
+      while (cur && cur instanceof Element && cur !== document.body && cur !== document.documentElement && chain.length < 8) {
+        chain.push(cur);
+        cur = cur.parentElement;
+      }
+      if (!chain.length) return;
+      pickerChain = chain;
+      pickerIndex = 0;
+
+      const slider = document.getElementById('__yr_picker_slider');
+      const confirmBtn = document.getElementById('__yr_picker_confirm');
+      if (slider) {
+        slider.max = String(Math.max(0, chain.length - 1));
+        slider.value = '0';
+        slider.disabled = chain.length <= 1;
+      }
+      if (confirmBtn) confirmBtn.disabled = false;
+      updatePickerPreview();
+    };
+
+    const startTouchElementPicker = () => {
+      ensureUiStyles();
+      if (pickerActive) return;
+      pickerActive = true;
+      pickerChain = [];
+      pickerIndex = 0;
+      syncBottomBar();
+
+      let highlight = document.getElementById('__yr_picker_highlight');
+      if (!highlight) {
+        highlight = document.createElement('div');
+        highlight.id = '__yr_picker_highlight';
+        document.body.appendChild(highlight);
+      }
+
+      let panel = document.getElementById('__yr_picker_panel');
+      if (!panel) {
+        panel = document.createElement('div');
+        panel.id = '__yr_picker_panel';
+
+        const title = document.createElement('div');
+        title.id = '__yr_picker_title';
+        title.style.cssText = 'font-size:14px;font-weight:700;margin-bottom:4px;color:#fff;';
+        title.textContent = tr('Chạm vào phần tử muốn ẩn trên màn hình', 'Tap any element on screen to hide it');
+
+        const info = document.createElement('div');
+        info.id = '__yr_picker_info';
+        info.style.cssText = 'font-size:12px;color:#AAAAAA;margin-bottom:10px;word-break:break-all;font-variant-numeric:tabular-nums;';
+        info.textContent = tr('Chưa chọn phần tử nào', 'No element selected yet');
+
+        const sliderRow = document.createElement('div');
+        sliderRow.style.cssText = 'display:flex;align-items:center;gap:10px;margin-bottom:12px;';
+        const sLbl = document.createElement('span');
+        sLbl.id = '__yr_picker_slider_lbl';
+        sLbl.style.cssText = 'font-size:12px;color:#D0D0D0;white-space:nowrap;';
+        sLbl.textContent = tr('Phạm vi vùng', 'Scope');
+        const slider = document.createElement('input');
+        slider.id = '__yr_picker_slider';
+        slider.type = 'range';
+        slider.min = '0';
+        slider.max = '0';
+        slider.value = '0';
+        slider.disabled = true;
+        slider.style.cssText = 'flex:1;accent-color:#FF3B30;height:28px;';
+        slider.oninput = () => {
+          pickerIndex = Number(slider.value) || 0;
+          updatePickerPreview();
+        };
+        sliderRow.appendChild(sLbl);
+        sliderRow.appendChild(slider);
+
+        const btnRow = document.createElement('div');
+        btnRow.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.id = '__yr_picker_cancel';
+        cancelBtn.className = 'yr-action-btn';
+        cancelBtn.textContent = tr('Hủy', 'Cancel');
+        cancelBtn.onclick = stopTouchElementPicker;
+
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.id = '__yr_picker_confirm';
+        confirmBtn.className = 'yr-action-btn primary';
+        confirmBtn.textContent = tr('Chặn vùng này', 'Block element');
+        confirmBtn.disabled = true;
+        confirmBtn.onclick = () => {
+          const target = pickerChain[pickerIndex];
+          if (!target) return;
+          const sel = buildCssSelector(target);
+          if (sel) {
+            const list = Array.isArray(appSettings.customBlockedSelectors)
+              ? appSettings.customBlockedSelectors.slice()
+              : [];
+            if (!list.includes(sel)) list.push(sel);
+            appSettings.customBlockedSelectors = list;
+            saveSettings();
+          }
+          stopTouchElementPicker();
+        };
+
+        btnRow.appendChild(cancelBtn);
+        btnRow.appendChild(confirmBtn);
+        panel.appendChild(title);
+        panel.appendChild(info);
+        panel.appendChild(sliderRow);
+        panel.appendChild(btnRow);
+        document.body.appendChild(panel);
+      }
+
+      refreshBarAndFloatLabels();
+      const slider = document.getElementById('__yr_picker_slider');
+      const info = document.getElementById('__yr_picker_info');
+      const confirmBtn = document.getElementById('__yr_picker_confirm');
+      if (slider) {
+        slider.max = '0';
+        slider.value = '0';
+        slider.disabled = true;
+      }
+      if (info) {
+        info.textContent = tr(
+          'Chạm vào phần tử, sau đó kéo thanh phạm vi để mở rộng vùng',
+          'Tap an element, then drag the scope slider to expand selection'
+        );
+      }
+      if (confirmBtn) confirmBtn.disabled = true;
+      panel.style.display = 'block';
+      document.addEventListener('click', onPickerTap, true);
+    };
+
+    // --- App Settings Bottom Sheet ---
+    const createToggle = (initialOn, onChange) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'yr-toggle';
+      btn.setAttribute('data-on', initialOn ? 'true' : 'false');
+      const knob = document.createElement('span');
+      knob.className = 'yr-toggle-knob';
+      btn.appendChild(knob);
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const next = btn.getAttribute('data-on') !== 'true';
+        btn.setAttribute('data-on', next ? 'true' : 'false');
+        onChange(next);
+      };
+      return btn;
+    };
+
+    const getRustStatus = () => {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.getAdblockStatusJson === 'function') {
+          return JSON.parse(window.AndroidBridge.getAdblockStatusJson() || '{}');
+        }
+      } catch (_) {}
+      return {};
+    };
+
+    const buildSheetLayout = (sheet, titleText, backTarget, extraTopEl) => {
+      const top = document.createElement('div');
+      top.className = 'yr-sheet-top';
+
+      const handle = document.createElement('div');
+      handle.className = 'yr-sheet-handle';
+      top.appendChild(handle);
+
+      const hdr = document.createElement('div');
+      hdr.className = 'yr-sheet-hdr';
+
+      const left = document.createElement('div');
+      left.style.cssText = 'display:flex;align-items:center;gap:10px;min-width:0;';
+      if (backTarget) {
+        const backBtn = document.createElement('button');
+        backBtn.type = 'button';
+        backBtn.className = 'yr-close-btn';
+        backBtn.setAttribute('aria-label', tr('Quay lại', 'Back'));
+        backBtn.appendChild(
+          svgIcon('M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z', 18)
+        );
+        backBtn.onclick = () => {
+          settingsPage = backTarget;
+          renderSettingsContent(sheet);
+        };
+        left.appendChild(backBtn);
+      }
+      const title = document.createElement('div');
+      title.className = 'yr-sheet-title';
+      title.textContent = titleText;
+      left.appendChild(title);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'yr-close-btn';
+      closeBtn.setAttribute('aria-label', tr('Đóng cài đặt', 'Close settings'));
+      closeBtn.appendChild(
+        svgIcon(
+          'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+          18
+        )
+      );
+      closeBtn.onclick = closeSettingsSheet;
+      hdr.appendChild(left);
+      hdr.appendChild(closeBtn);
+      top.appendChild(hdr);
+
+      if (extraTopEl) {
+        extraTopEl.style.marginTop = '10px';
+        top.appendChild(extraTopEl);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'yr-sheet-body';
+
+      sheet.appendChild(top);
+      sheet.appendChild(body);
+      return body;
+    };
+
+    const buildHubRow = (iconD, titleText, subText, onClick) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'yr-hub-row';
+
+      const iconWrap = document.createElement('span');
+      iconWrap.style.cssText = [
+        'width:36px',
+        'height:36px',
+        'border-radius:10px',
+        'background:#202020',
+        'color:#ECECEC',
+        'display:inline-flex',
+        'align-items:center',
+        'justify-content:center',
+        'flex-shrink:0',
+      ].join(';');
+      iconWrap.appendChild(svgIcon(iconD, 19));
+
+      const txt = document.createElement('div');
+      txt.style.cssText = 'flex:1;min-width:0;';
+      const t = document.createElement('div');
+      t.style.cssText = 'font-size:14px;font-weight:600;color:#F5F5F5;line-height:1.25;';
+      t.textContent = titleText;
+      const s = document.createElement('div');
+      s.style.cssText = 'font-size:12px;color:#9A9A9A;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      s.textContent = subText;
+      txt.appendChild(t);
+      txt.appendChild(s);
+
+      const chev = svgIcon('M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z', 18);
+      chev.style.color = '#767676';
+
+      row.appendChild(iconWrap);
+      row.appendChild(txt);
+      row.appendChild(chev);
+      row.onclick = onClick;
+      return row;
+    };
+
+    const makeSec = (title) => {
+      const sec = document.createElement('div');
+      sec.className = 'yr-section';
+      if (title) {
+        const t = document.createElement('div');
+        t.className = 'yr-section-title';
+        t.textContent = title;
+        sec.appendChild(t);
+      }
+      return sec;
+    };
+
+    const addToggleRow = (sec, titleText, hintText, initial, onToggle) => {
+      const r = document.createElement('div');
+      r.className = 'yr-row';
+      const t = document.createElement('div');
+      t.style.flex = '1';
+      const l = document.createElement('div');
+      l.className = 'yr-row-label';
+      l.textContent = titleText;
+      t.appendChild(l);
+      if (hintText) {
+        const h = document.createElement('div');
+        h.className = 'yr-row-hint';
+        h.textContent = hintText;
+        t.appendChild(h);
+      }
+      r.appendChild(t);
+      r.appendChild(createToggle(initial, onToggle));
+      sec.appendChild(r);
+    };
+
+    const addSliderRow = (sec, label, hint, key, min, max, step, unit) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'yr-row';
+      wrap.style.cssText = 'flex-direction:column;align-items:stretch;gap:6px;';
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+      const l = document.createElement('div');
+      l.className = 'yr-row-label';
+      l.textContent = label;
+      const valEl = document.createElement('div');
+      valEl.style.cssText = 'font:600 12.5px/1 Roboto,system-ui,sans-serif;color:#FF6B63;font-variant-numeric:tabular-nums;';
+      valEl.textContent = `${appSettings[key] ?? min}${unit}`;
+      top.appendChild(l);
+      top.appendChild(valEl);
+      wrap.appendChild(top);
+      if (hint) {
+        const h = document.createElement('div');
+        h.className = 'yr-row-hint';
+        h.textContent = hint;
+        wrap.appendChild(h);
+      }
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = String(step);
+      const initVal = Number(appSettings[key] ?? min);
+      inp.value = String(initVal);
+      const syncPct = (v) => {
+        const pct = max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0;
+        inp.style.setProperty('--yr-pct', `${pct.toFixed(1)}%`);
+      };
+      syncPct(initVal);
+      inp.oninput = () => {
+        const num = Number(inp.value);
+        syncPct(num);
+        valEl.textContent = `${num}${unit}`;
+        appSettings[key] = num;
+        applySettingsToRuntime();
+      };
+      inp.onchange = () => {
+        appSettings[key] = Number(inp.value);
+        saveSettings();
+      };
+      wrap.appendChild(inp);
+      sec.appendChild(wrap);
+    };
+
+    const buildRadioRow = (labelText, descText, selected, onSelect) => {
+      const row = document.createElement('div');
+      row.className = 'yr-row';
+      row.style.cursor = 'pointer';
+      const txt = document.createElement('div');
+      txt.style.flex = '1';
+      const lbl = document.createElement('div');
+      lbl.className = 'yr-row-label';
+      lbl.textContent = labelText;
+      txt.appendChild(lbl);
+      if (descText) {
+        const desc = document.createElement('div');
+        desc.className = 'yr-row-hint';
+        desc.textContent = descText;
+        txt.appendChild(desc);
+      }
+
+      const radio = document.createElement('span');
+      radio.style.cssText = [
+        'width:18px',
+        'height:18px',
+        'border-radius:999px',
+        `border:2px solid ${selected ? '#FF3B30' : '#666666'}`,
+        'display:inline-flex',
+        'align-items:center',
+        'justify-content:center',
+        'flex-shrink:0',
+      ].join(';');
+      if (selected) {
+        const dot = document.createElement('span');
+        dot.style.cssText = 'width:8px;height:8px;border-radius:999px;background:#FF3B30;';
+        radio.appendChild(dot);
+      }
+      row.appendChild(txt);
+      row.appendChild(radio);
+      row.onclick = onSelect;
+      return row;
+    };
+
+    const getLanguageSummary = () => {
+      const sysName = getSystemLanguage() === 'vi' ? 'Tiếng Việt' : 'English';
+      if (appSettings.language === 'vi') return 'Tiếng Việt';
+      if (appSettings.language === 'en') return 'English';
+      return tr(`Theo hệ thống (${sysName})`, `System default (${sysName})`);
+    };
+
+    const renderSettingsContent = (sheet) => {
+      while (sheet.firstChild) sheet.removeChild(sheet.firstChild);
+      const status = getRustStatus();
+      const lists = Array.isArray(status.lists) ? status.lists : [];
+      const enabledListsCount = lists.filter((l) => l.enabled).length;
+      const sbCats = getSbCategoryLabels();
+      const activeSbCount = (appSettings.sponsorBlockCategories || []).length;
+      const selectors = Array.isArray(appSettings.customBlockedSelectors)
+        ? appSettings.customBlockedSelectors
+        : [];
+      const isDefaultHandler =
+        window.AndroidBridge && typeof window.AndroidBridge.isDefaultLinkHandlerEnabled === 'function'
+          ? Boolean(window.AndroidBridge.isDefaultLinkHandlerEnabled())
+          : false;
+
+      // === 1. SETTINGS HUB ===
+      if (settingsPage === 'home') {
+        const body = buildSheetLayout(sheet, tr('Tùy chỉnh YoutubeRust', 'Customize YoutubeRust'), null, null);
+
+        body.appendChild(
+          buildHubRow(
+            'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z',
+            tr('Chặn quảng cáo', 'Ad Blocker'),
+            tr(
+              `${appSettings.adblockEnabled !== false ? 'Đang bật' : 'Đã tắt'} · ${enabledListsCount}/${lists.length} bộ lọc · ${selectors.length} vùng chặn`,
+              `${appSettings.adblockEnabled !== false ? 'On' : 'Off'} · ${enabledListsCount}/${lists.length} lists · ${selectors.length} blocked areas`
+            ),
+            () => {
+              settingsPage = 'adblock';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z',
+            'SponsorBlock',
+            tr(
+              `${appSettings.sponsorBlockEnabled !== false ? 'Đang bật' : 'Đã tắt'} · ${activeSbCount}/${sbCats.length} danh mục`,
+              `${appSettings.sponsorBlockEnabled !== false ? 'On' : 'Off'} · ${activeSbCount}/${sbCats.length} categories`
+            ),
+            () => {
+              settingsPage = 'sponsorblock';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z',
+            tr('Trình phát & Giao diện', 'Player & Interface'),
+            tr(
+              'Cắt viền đen · Ẩn Mở ứng dụng · Ambient Light · Giao diện mới · Cử chỉ',
+              'Black-bar crop · Hide Open App · Ambient Light · New UI · Gestures'
+            ),
+            () => {
+              settingsPage = 'player_interface';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        const fxPresets = getVideoEffectPresets();
+        const fxLabel = (fxPresets.find((p) => p.id === (appSettings.videoEffect || 'off')) || fxPresets[0]).label;
+        body.appendChild(
+          buildHubRow(
+            'M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 14H7v-2h4v2zm0-4H7v-2h4v2zm0-4H7V7h4v2zm6 8h-4v-6h4v6zm0-8h-4V7h4v2z',
+            tr('Video (Chất lượng & Hiệu ứng)', 'Video (Quality & Effects)'),
+            tr(
+              `Wi-Fi: ${appSettings.qualityWifi === 'highest' ? 'Cao nhất' : 'Tự động'} · 4G/5G: ${appSettings.qualityMobile === 'highest' ? 'Cao nhất' : 'Tự động'} · ${fxLabel}`,
+              `Wi-Fi: ${appSettings.qualityWifi === 'highest' ? 'Highest' : 'Auto'} · Mobile: ${appSettings.qualityMobile === 'highest' ? 'Highest' : 'Auto'} · ${fxLabel}`
+            ),
+            () => {
+              settingsPage = 'video';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z',
+            tr('Thông báo YouTube', 'YouTube Notifications'),
+            appSettings.ytNotificationsEnabled
+              ? tr('Đang đồng bộ lên thanh trạng thái Android', 'Syncing to Android status bar')
+              : tr('Đang tắt đồng bộ thông báo nền', 'Background notification sync is off'),
+            () => {
+              settingsPage = 'yt_notifications';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z',
+            tr('Ngôn ngữ', 'Language'),
+            getLanguageSummary(),
+            () => {
+              settingsPage = 'language';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+            tr('Mở link YouTube mặc định', 'Default YouTube Link Handler'),
+            isDefaultHandler
+              ? tr('Đã bật làm app mở link YouTube mặc định', 'Enabled as default app for YouTube links')
+              : tr('Chạm để mở cài đặt Android và chọn mở link mặc định', 'Tap to open Android default link settings'),
+            () => {
+              if (
+                window.AndroidBridge &&
+                typeof window.AndroidBridge.openDefaultLinksSettings === 'function'
+              ) {
+                window.AndroidBridge.openDefaultLinksSettings();
+              }
+            }
+          )
+        );
+        return;
+      }
+
+      // === 2. PLAYER & INTERFACE (MERGED) ===
+      if (settingsPage === 'player_interface') {
+        const body = buildSheetLayout(
+          sheet,
+          tr('Trình phát & Giao diện', 'Player & Interface'),
+          'home',
+          null
+        );
+
+        const secQuick = makeSec(tr('Hiển thị nhanh', 'Quick Display'));
+        addToggleRow(
+          secQuick,
+          tr('Tự cắt viền đen (khóa sau 10 giây đầu)', 'Auto-crop black bars (lock after 10s)'),
+          tr(
+            'Quét viền đen (4:3 / 21:9) trong 10 giây đầu rồi khóa cứng toàn video, không nhảy theo cảnh tối.',
+            'Detects letterbox/pillarbox bars in the first 10s then hard-locks for the whole video.'
+          ),
+          appSettings.autoCropBlackBars !== false,
+          (next) => {
+            appSettings.autoCropBlackBars = next;
+            saveSettings();
+          }
+        );
+        addToggleRow(
+          secQuick,
+          tr('Ẩn nút "Mở ứng dụng"', 'Hide "Open App" button'),
+          tr(
+            'Ẩn nút Mở ứng dụng trên thanh đầu trang YouTube, giữ nguyên nút Tìm kiếm và Menu.',
+            'Hides the Open App prompt on YouTube top bar while keeping Search and Menu.'
+          ),
+          appSettings.hideOpenAppBtn !== false,
+          (next) => {
+            appSettings.hideOpenAppBtn = next;
+            saveSettings();
+          }
+        );
+        body.appendChild(secQuick);
+
+        const secSubs = makeSec(tr('Mục cài đặt chi tiết', 'Detailed Settings'));
+        secSubs.style.paddingBottom = '4px';
+
+        const alRow = buildHubRow(
+          'M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z',
+          'Ambient Light',
+          tr(
+            `${appSettings.alEnabled !== false ? 'Đang bật' : 'Đã tắt'} · ${appSettings.alSaveMode ? 'Tiết kiệm pin khi rút sạc' : 'Chạy thời gian thực'}`,
+            `${appSettings.alEnabled !== false ? 'On' : 'Off'} · ${appSettings.alSaveMode ? 'Battery saver on battery' : 'Always realtime'}`
+          ),
+          () => {
+            settingsPage = 'ambilight';
+            renderSettingsContent(sheet);
+          }
+        );
+        alRow.style.borderTop = '0';
+        secSubs.appendChild(alRow);
+
+        secSubs.appendChild(
+          buildHubRow(
+            'M19 5v14H5V5h14m0-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+            tr('Giao diện mới', 'New UI'),
+            appSettings.newUiPlayer
+              ? tr(
+                  `Đang bật trong Fullscreen · Bóng ${appSettings.videoShadowSize ?? 28}px / ${appSettings.videoShadowOpacity ?? 50}%`,
+                  `On in Fullscreen · Shadow ${appSettings.videoShadowSize ?? 28}px / ${appSettings.videoShadowOpacity ?? 50}%`
+                )
+              : tr('Đang tắt · Bo góc và đổ bóng khung video khi Fullscreen', 'Off · Rounded frame & soft shadow in Fullscreen'),
+            () => {
+              settingsPage = 'new_ui';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        secSubs.appendChild(
+          buildHubRow(
+            'M9 11.24V7.5C9 6.12 10.12 5 11.5 5S14 6.12 14 7.5v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63l-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.27.65.44 1.06.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.01-.07.02-.14.02-.2 0-.62-.38-1.16-.91-1.38z',
+            tr('Điều khiển & Cử chỉ', 'Controls & Gestures'),
+            tr(
+              'Vuốt Fullscreen · Pause 1 phút chạy nền · Ẩn nút 15s · Chia sẻ',
+              'Fullscreen swipes · 1-min pause bg play · 15s auto-hide · Share'
+            ),
+            () => {
+              settingsPage = 'controls_gestures';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(secSubs);
+        return;
+      }
+
+      // === 2A. AMBIENT LIGHT SUB-PAGE ===
+      if (settingsPage === 'ambilight') {
+        const segBar = document.createElement('div');
+        segBar.style.cssText =
+          'display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;border-radius:12px;background:#1A1A1A;border:1px solid #2A2A2A;';
+        for (const tab of [
+          { id: 'general', label: tr('Chung', 'General') },
+          { id: 'light', label: tr('Ánh sáng', 'Lighting') },
+          { id: 'color', label: tr('Màu sắc', 'Color') },
+          { id: 'perf', label: tr('Hiệu năng', 'Perf') },
+        ]) {
+          const tBtn = document.createElement('button');
+          tBtn.type = 'button';
+          const active = alTab === tab.id;
+          tBtn.textContent = tab.label;
+          tBtn.style.cssText = [
+            'height:32px',
+            'border-radius:8px',
+            'border:0',
+            `background:${active ? '#FF3B30' : 'transparent'}`,
+            `color:${active ? '#FFFFFF' : '#B5B5B5'}`,
+            'font:600 12px/1 Roboto,system-ui,sans-serif',
+            'cursor:pointer',
+          ].join(';');
+          tBtn.onclick = () => {
+            alTab = tab.id;
+            renderSettingsContent(sheet);
+          };
+          segBar.appendChild(tBtn);
+        }
+
+        const body = buildSheetLayout(sheet, 'Ambient Light', 'player_interface', segBar);
+
+        const addAlToggle = (sec, label, hint, key) =>
+          addToggleRow(sec, label, hint, Boolean(appSettings[key]), (next) => {
+            appSettings[key] = next;
+            saveSettings();
+          });
+
+        if (alTab === 'general') {
+          const sec1 = makeSec(tr('Chế độ hoạt động (Fullscreen)', 'Fullscreen Behavior'));
+          addAlToggle(
+            sec1,
+            tr('Bật Ambient Light', 'Enable Ambient Light'),
+            tr(
+              'Tỏa ánh sáng theo màu sắc khung hình xung quanh video khi xem Toàn màn hình.',
+              'Casts dynamic edge lighting around the video in Fullscreen mode.'
+            ),
+            'alEnabled'
+          );
+          addAlToggle(
+            sec1,
+            tr('Save Mode (Tiết kiệm pin khi không sạc)', 'Save Mode (Battery saver)'),
+            tr(
+              'Khi rút sạc, chỉ dùng ảnh thumbnail làm nền tĩnh; cắm sạc tự chạy thời gian thực.',
+              'Uses a static video thumbnail on battery; switches to realtime while charging.'
+            ),
+            'alSaveMode'
+          );
+          body.appendChild(sec1);
+
+          const resetRow = document.createElement('div');
+          resetRow.style.cssText = 'display:flex;justify-content:flex-end;margin-top:8px;';
+          const resetBtn = document.createElement('button');
+          resetBtn.type = 'button';
+          resetBtn.className = 'yr-action-btn';
+          resetBtn.textContent = tr('Khôi phục mặc định Ambient Light', 'Reset Ambient Light defaults');
+          resetBtn.onclick = () => {
+            Object.assign(appSettings, {
+              alEnabled: true,
+              alSaveMode: true,
+              alBlur: 30,
+              alEdge: 12,
+              alSpread: 35,
+              alSpreadFadeStart: 15,
+              alSpreadFadeCurve: 35,
+              alFrameFading: 35,
+              alFlickerReduction: 20,
+              alFrameBlending: true,
+              alFrameBlendingSmoothness: 80,
+              alDirTop: true,
+              alDirRight: true,
+              alDirBottom: true,
+              alDirLeft: true,
+              alBrightness: 100,
+              alContrast: 100,
+              alVibrance: 100,
+              alSaturation: 115,
+              alFpsLimit: 30,
+              alEnergySaver: true,
+              alDebanding: 30,
+            });
+            saveSettings();
+            renderSettingsContent(sheet);
+          };
+          resetRow.appendChild(resetBtn);
+          body.appendChild(resetRow);
+        } else if (alTab === 'light') {
+          const secL = makeSec(tr('Độ mờ, độ tỏa & chuyển cảnh', 'Blur, Spread & Transitions'));
+          addSliderRow(secL, tr('Độ mờ (Blur)', 'Blur'), '', 'alBlur', 0, 100, 1, '%');
+          addSliderRow(secL, tr('Kích thước viền lấy mẫu (Edge)', 'Edge sample size'), '', 'alEdge', 2, 50, 1, '%');
+          addSliderRow(secL, tr('Độ tỏa (Spread)', 'Spread'), '', 'alSpread', 0, 400, 1, '%');
+          addSliderRow(secL, tr('Điểm bắt đầu mờ (Fade start)', 'Fade start'), '', 'alSpreadFadeStart', -50, 100, 1, '%');
+          addSliderRow(secL, tr('Độ cong suy giảm (Fade curve)', 'Fade curve'), '', 'alSpreadFadeCurve', 1, 100, 1, '%');
+          addSliderRow(secL, tr('Làm mượt chuyển cảnh (Frame fading)', 'Frame fading'), '', 'alFrameFading', 0, 100, 1, '%');
+          addSliderRow(secL, tr('Giảm nhấp nháy (Flicker reduction)', 'Flicker reduction'), '', 'alFlickerReduction', 0, 100, 1, '%');
+          addAlToggle(secL, tr('Chuyển động mượt (Frame blending)', 'Smooth motion (Frame blending)'), '', 'alFrameBlending');
+          addSliderRow(secL, tr('Cường độ Frame blending', 'Frame blending smoothness'), '', 'alFrameBlendingSmoothness', 0, 100, 1, '%');
+          body.appendChild(secL);
+
+          const secD = makeSec(tr('Hướng tỏa ánh sáng', 'Light Directions'));
+          addAlToggle(secD, tr('Phía trên (Top)', 'Top'), '', 'alDirTop');
+          addAlToggle(secD, tr('Bên phải (Right)', 'Right'), '', 'alDirRight');
+          addAlToggle(secD, tr('Phía dưới (Bottom)', 'Bottom'), '', 'alDirBottom');
+          addAlToggle(secD, tr('Bên trái (Left)', 'Left'), '', 'alDirLeft');
+          body.appendChild(secD);
+        } else if (alTab === 'color') {
+          const secC = makeSec(tr('Màu sắc Ambient Light', 'Ambient Light Colors'));
+          addSliderRow(secC, tr('Độ sáng (Brightness)', 'Brightness'), '', 'alBrightness', 0, 200, 1, '%');
+          addSliderRow(secC, tr('Tương phản (Contrast)', 'Contrast'), '', 'alContrast', 0, 200, 1, '%');
+          addSliderRow(secC, tr('Độ rực màu (Vibrance)', 'Vibrance'), '', 'alVibrance', 0, 200, 1, '%');
+          addSliderRow(secC, tr('Độ bão hòa (Saturation)', 'Saturation'), '', 'alSaturation', 0, 200, 1, '%');
+          body.appendChild(secC);
+        } else {
+          const secP = makeSec(tr('Hiệu năng & Chất lượng', 'Performance & Quality'));
+          addSliderRow(secP, tr('Giới hạn FPS', 'FPS limit'), '', 'alFpsLimit', 1, 60, 1, ' fps');
+          addAlToggle(
+            secP,
+            tr('Tiết kiệm pin khi khung hình tĩnh', 'Energy saver on static frames'),
+            tr('Tự hạ xuống 1 fps nếu hình ảnh ít thay đổi.', 'Drops to 1 fps when video is paused or still.'),
+            'alEnergySaver'
+          );
+          addSliderRow(secP, tr('Khử dải màu (Debanding)', 'Debanding'), '', 'alDebanding', 0, 100, 1, '%');
+          body.appendChild(secP);
+        }
+        return;
+      }
+
+      // === 2B. NEW UI SUB-PAGE ===
+      if (settingsPage === 'new_ui') {
+        const body = buildSheetLayout(sheet, tr('Giao diện mới', 'New UI'), 'player_interface', null);
+        const secNewUi = makeSec(tr('Khung video Fullscreen', 'Fullscreen Video Frame'));
+        addToggleRow(
+          secNewUi,
+          tr('Bật Giao diện mới trong Fullscreen', 'Enable New UI in Fullscreen'),
+          tr(
+            'Thu lùi lề 1.5% mỗi bên, bo góc mềm và đổ bóng đen xung quanh khung video.',
+            'Insets frame by 1.5%, adds rounded corners and a soft shadow around the video.'
+          ),
+          Boolean(appSettings.newUiPlayer),
+          (next) => {
+            appSettings.newUiPlayer = next;
+            saveSettings();
+          }
+        );
+        addSliderRow(secNewUi, tr('Độ lan bóng (Shadow size)', 'Shadow size'), '', 'videoShadowSize', 0, 100, 1, 'px');
+        addSliderRow(secNewUi, tr('Độ đậm bóng (Shadow opacity)', 'Shadow opacity'), '', 'videoShadowOpacity', 0, 100, 1, '%');
+        body.appendChild(secNewUi);
+        return;
+      }
+
+      // === 2C. CONTROLS & GESTURES SUB-PAGE ===
+      if (settingsPage === 'controls_gestures') {
+        const body = buildSheetLayout(
+          sheet,
+          tr('Điều khiển & Cử chỉ', 'Controls & Gestures'),
+          'player_interface',
+          null
+        );
+        const secP = makeSec(null);
+
+        addToggleRow(
+          secP,
+          tr('Cử chỉ vuốt trong Fullscreen', 'Fullscreen swipe gestures'),
+          tr(
+            'Trái: độ sáng · Phải: âm lượng · Ngang nửa trên: tốc độ (bước 0.05×).',
+            'Left: brightness · Right: volume · Top horizontal: speed (0.05× steps).'
+          ),
+          appSettings.fullscreenGestures !== false,
+          (next) => {
+            appSettings.fullscreenGestures = next;
+            saveSettings();
+          }
+        );
+
+        addToggleRow(
+          secP,
+          tr('Pause 1 phút tự tắt màn hình & chạy nền', '1-min pause auto-lock & background play'),
+          tr(
+            'Khi tạm dừng quá 60s ở trang xem hoặc Fullscreen, tự khóa màn hình và phát tiếng nền.',
+            'After 60s paused on watch/fullscreen, locks screen and resumes background audio.'
+          ),
+          appSettings.pauseToBgPlay !== false,
+          (next) => {
+            appSettings.pauseToBgPlay = next;
+            saveSettings();
+          }
+        );
+
+        addToggleRow(
+          secP,
+          tr('Tự ẩn nút điều khiển sau 15 giây', 'Auto-hide controls after 15s'),
+          tr(
+            'Khi đang phát và không chạm vào video trong 15s, tự ẩn cụm nút điều khiển.',
+            'Hides player overlay controls after 15s of inactivity while playing.'
+          ),
+          appSettings.controlsAutoHide15s !== false,
+          (next) => {
+            appSettings.controlsAutoHide15s = next;
+            saveSettings();
+          }
+        );
+
+        addToggleRow(
+          secP,
+          tr('Dùng menu chia sẻ của Android', 'Use Android native share sheet'),
+          tr(
+            'Bật: mở hộp thoại chia sẻ ứng dụng của Android (Tiêu đề + link sạch). Tắt: dùng menu web YouTube.',
+            'On: opens Android share sheet with clean URL. Off: uses YouTube web share dialog.'
+          ),
+          appSettings.nativeShareSheet !== false,
+          (next) => {
+            appSettings.nativeShareSheet = next;
+            saveSettings();
+          }
+        );
+
+        const adminActive =
+          window.AndroidBridge && typeof window.AndroidBridge.isSleepAdminActive === 'function'
+            ? Boolean(window.AndroidBridge.isSleepAdminActive())
+            : false;
+        const aRow = document.createElement('div');
+        aRow.className = 'yr-row';
+        const aText = document.createElement('div');
+        aText.style.flex = '1';
+        const aLbl = document.createElement('div');
+        aLbl.className = 'yr-row-label';
+        aLbl.textContent = tr('Quyền tắt màn hình tức thì (Device Admin)', 'Instant screen lock (Device Admin)');
+        const aHint = document.createElement('div');
+        aHint.className = 'yr-row-hint';
+        aHint.textContent = adminActive
+          ? tr('Đã cấp — hẹn giờ ngủ sẽ khóa hẳn màn hình.', 'Granted — sleep timer will lock screen completely.')
+          : tr('Chưa cấp — chỉ hạ độ sáng về tối thiểu.', 'Not granted — only dims screen to minimum.');
+        aText.appendChild(aLbl);
+        aText.appendChild(aHint);
+        aRow.appendChild(aText);
+        if (!adminActive) {
+          const grantBtn = document.createElement('button');
+          grantBtn.type = 'button';
+          grantBtn.className = 'yr-action-btn primary';
+          grantBtn.textContent = tr('Cấp quyền', 'Grant');
+          grantBtn.onclick = () => {
+            if (window.AndroidBridge && typeof window.AndroidBridge.requestSleepAdmin === 'function') {
+              window.AndroidBridge.requestSleepAdmin();
+            }
+          };
+          aRow.appendChild(grantBtn);
+        }
+        secP.appendChild(aRow);
+        body.appendChild(secP);
+        return;
+      }
+
+      // === 3. VIDEO QUALITY & EFFECTS ===
+      if (settingsPage === 'video') {
+        const body = buildSheetLayout(sheet, tr('Video · Chất lượng & Hiệu ứng', 'Video · Quality & Effects'), 'home', null);
+
+        const secQual = makeSec(tr('Chất lượng phát mặc định', 'Default Playback Quality'));
+
+        const segBar = document.createElement('div');
+        segBar.style.cssText =
+          'display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px;border-radius:12px;background:#1A1A1A;border:1px solid #2A2A2A;margin-bottom:10px;';
+        for (const tab of [
+          { id: 'wifi', label: 'Wi-Fi' },
+          { id: 'mobile', label: tr('Di động 4G/5G', 'Mobile 4G/5G') },
+        ]) {
+          const tBtn = document.createElement('button');
+          tBtn.type = 'button';
+          const active = qualityTab === tab.id;
+          tBtn.textContent = tab.label;
+          tBtn.style.cssText = [
+            'height:34px',
+            'border-radius:9px',
+            'border:0',
+            `background:${active ? '#FF3B30' : 'transparent'}`,
+            `color:${active ? '#FFFFFF' : '#B5B5B5'}`,
+            'font:600 13px/1 Roboto,system-ui,sans-serif',
+            'cursor:pointer',
+          ].join(';');
+          tBtn.onclick = () => {
+            qualityTab = tab.id;
+            renderSettingsContent(sheet);
+          };
+          segBar.appendChild(tBtn);
+        }
+        secQual.appendChild(segBar);
+
+        const currentQVal =
+          qualityTab === 'mobile'
+            ? appSettings.qualityMobile || 'auto'
+            : appSettings.qualityWifi || 'auto';
+        for (const opt of getQualityModeOptions()) {
+          secQual.appendChild(
+            buildRadioRow(opt.label, opt.desc, currentQVal === opt.id, () => {
+              if (qualityTab === 'mobile') appSettings.qualityMobile = opt.id;
+              else appSettings.qualityWifi = opt.id;
+              saveSettings();
+              renderSettingsContent(sheet);
+            })
+          );
+        }
+        body.appendChild(secQual);
+
+        const secFx = makeSec(tr('Hiệu ứng video (GPU)', 'Video Effects (GPU)'));
+        const activeFx = appSettings.videoEffect || 'off';
+        for (const fx of getVideoEffectPresets()) {
+          secFx.appendChild(
+            buildRadioRow(fx.label, fx.desc, activeFx === fx.id, () => {
+              appSettings.videoEffect = fx.id;
+              saveSettings();
+              renderSettingsContent(sheet);
+            })
+          );
+        }
+        body.appendChild(secFx);
+        return;
+      }
+
+      // === 4. YOUTUBE NOTIFICATIONS ===
+      if (settingsPage === 'yt_notifications') {
+        const body = buildSheetLayout(sheet, tr('Thông báo YouTube', 'YouTube Notifications'), 'home', null);
+
+        const secNoti = makeSec(null);
+        addToggleRow(
+          secNoti,
+          tr('Đưa thông báo YouTube lên thanh trạng thái', 'Push YouTube notifications to status bar'),
+          tr(
+            'Kiểm tra định kỳ mỗi 15 phút bằng tài khoản đã đăng nhập trong app.',
+            'Checks every 15 minutes using your signed-in YouTube account.'
+          ),
+          Boolean(appSettings.ytNotificationsEnabled),
+          (next) => {
+            appSettings.ytNotificationsEnabled = next;
+            saveSettings();
+            renderSettingsContent(sheet);
+          }
+        );
+
+        const btnRow = document.createElement('div');
+        btnRow.style.cssText = 'display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;';
+
+        const checkBtn = document.createElement('button');
+        checkBtn.type = 'button';
+        checkBtn.className = 'yr-action-btn primary';
+        checkBtn.textContent = tr('Kiểm tra ngay', 'Check now');
+        checkBtn.onclick = () => {
+          lastNotiCheckStatus = tr('Đang kiểm tra thông báo từ YouTube...', 'Checking YouTube notifications...');
+          renderSettingsContent(sheet);
+          if (window.AndroidBridge && typeof window.AndroidBridge.checkYouTubeNotificationsNowAsync === 'function') {
+            window.AndroidBridge.checkYouTubeNotificationsNowAsync(false);
+          }
+        };
+
+        const testBtn = document.createElement('button');
+        testBtn.type = 'button';
+        testBtn.className = 'yr-action-btn';
+        testBtn.textContent = tr('Gửi thử thông báo mới nhất', 'Test latest notification');
+        testBtn.onclick = () => {
+          lastNotiCheckStatus = tr('Đang lấy thông báo mới nhất...', 'Fetching latest notification...');
+          renderSettingsContent(sheet);
+          if (window.AndroidBridge && typeof window.AndroidBridge.checkYouTubeNotificationsNowAsync === 'function') {
+            window.AndroidBridge.checkYouTubeNotificationsNowAsync(true);
+          }
+        };
+
+        btnRow.appendChild(checkBtn);
+        btnRow.appendChild(testBtn);
+        secNoti.appendChild(btnRow);
+
+        if (lastNotiCheckStatus) {
+          const stLine = document.createElement('div');
+          stLine.className = 'yr-row-hint';
+          stLine.style.marginTop = '8px';
+          stLine.textContent = lastNotiCheckStatus;
+          secNoti.appendChild(stLine);
+        }
+
+        window.__yrOnYtNotiCheckResult = (res) => {
+          lastNotiCheckStatus = tr(`Kết quả: ${res}`, `Result: ${res}`);
+          if (settingsOpen && settingsPage === 'yt_notifications') {
+            const curSheet = document.getElementById('__yr_settings_sheet');
+            if (curSheet) renderSettingsContent(curSheet);
+          }
+        };
+
+        body.appendChild(secNoti);
+        return;
+      }
+
+      // === 5. AD BLOCKER + FLOATING ELEMENT BLOCKER ===
+      if (settingsPage === 'adblock') {
+        const body = buildSheetLayout(sheet, tr('Chặn quảng cáo', 'Ad Blocker'), 'home', null);
+
+        const secAd = makeSec(tr('Bộ chặn quảng cáo', 'Ad Blocker Engine'));
+        addToggleRow(
+          secAd,
+          tr('Bật chặn quảng cáo (Rust + uAssets)', 'Enable ad blocking (Rust + uAssets)'),
+          tr(
+            `Đã chặn ${status.blockedCount ?? getBlockedCount()} request · ${status.activeRuleLines ?? 0} rule`,
+            `Blocked ${status.blockedCount ?? getBlockedCount()} requests · ${status.activeRuleLines ?? 0} rules`
+          ),
+          appSettings.adblockEnabled !== false,
+          (next) => {
+            appSettings.adblockEnabled = next;
+            saveSettings();
+          }
+        );
+
+        const updateRow = document.createElement('div');
+        updateRow.style.cssText = 'margin:10px 0 4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+        const updateBtn = document.createElement('button');
+        updateBtn.type = 'button';
+        updateBtn.className = 'yr-action-btn primary';
+        updateBtn.textContent = tr('Cập nhật bộ lọc', 'Update filters');
+        const updateMsg = document.createElement('span');
+        updateMsg.style.cssText = 'font-size:12px;color:#A8A8A8;';
+        updateMsg.textContent = status.lastError
+          ? tr(`Lỗi: ${status.lastError}`, `Error: ${status.lastError}`)
+          : tr('Tự động cập nhật mỗi 6 giờ', 'Auto-updates every 6 hours');
+        updateBtn.onclick = () => {
+          updateBtn.disabled = true;
+          updateBtn.textContent = tr('Đang tải...', 'Updating...');
+          window.__yrOnFiltersUpdated = (resJson) => {
+            try {
+              const res = JSON.parse(resJson || '{}');
+              updateBtn.disabled = false;
+              updateBtn.textContent = tr('Cập nhật bộ lọc', 'Update filters');
+              updateMsg.textContent = res.ok
+                ? tr(`Xong (${res.summary || 'đã làm mới'})`, `Done (${res.summary || 'refreshed'})`)
+                : tr(`Lỗi: ${res.error || 'thất bại'}`, `Error: ${res.error || 'failed'}`);
+              if (settingsOpen && settingsPage === 'adblock') renderSettingsContent(sheet);
+            } catch (_) {}
+          };
+          if (
+            window.AndroidBridge &&
+            typeof window.AndroidBridge.updateFiltersNowAsync === 'function'
+          ) {
+            window.AndroidBridge.updateFiltersNowAsync();
+          }
+        };
+        updateRow.appendChild(updateBtn);
+        updateRow.appendChild(updateMsg);
+        secAd.appendChild(updateRow);
+        body.appendChild(secAd);
+
+        // Floating manual element blocker section
+        const secCustom = makeSec(tr('Vùng chặn thủ công', 'Manual Element Blocker'));
+        const floatOn = isFloatPickerEnabled();
+        addToggleRow(
+          secCustom,
+          tr('Hiện nút nổi chọn vùng chặn', 'Show floating blocker button'),
+          tr(
+            'Hiện nút nổi ở góc dưới bên phải để bạn quay lại trang bị lọt quảng cáo rồi bấm chọn vùng. Có nút ✕ để tắt khi xong.',
+            'Shows a bottom-right floating pill so you can go back to any page and pick leaked elements. Tap ✕ on the pill when done.'
+          ),
+          floatOn,
+          (next) => {
+            setFloatPickerEnabled(next);
+            if (next) {
+              closeSettingsSheet();
+            } else {
+              renderSettingsContent(sheet);
+            }
+          }
+        );
+
+        const listHdr = document.createElement('div');
+        listHdr.style.cssText =
+          'display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;';
+        const listTitle = document.createElement('div');
+        listTitle.style.cssText = 'font-size:13px;font-weight:600;color:#DCDCDC;';
+        listTitle.textContent = tr(`Phần tử đã chặn (${selectors.length})`, `Blocked elements (${selectors.length})`);
+        listHdr.appendChild(listTitle);
+
+        if (selectors.length > 0) {
+          const clearAllBtn = document.createElement('button');
+          clearAllBtn.type = 'button';
+          clearAllBtn.className = 'yr-action-btn';
+          clearAllBtn.textContent = tr('Xóa tất cả', 'Clear all');
+          clearAllBtn.onclick = () => {
+            appSettings.customBlockedSelectors = [];
+            saveSettings();
+            renderSettingsContent(sheet);
+          };
+          listHdr.appendChild(clearAllBtn);
+        }
+        secCustom.appendChild(listHdr);
+
+        if (selectors.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'yr-row-hint';
+          empty.textContent = tr('Chưa có vùng nào bị chặn thủ công.', 'No manually blocked elements yet.');
+          secCustom.appendChild(empty);
+        } else {
+          for (let i = 0; i < selectors.length; i++) {
+            const sel = selectors[i];
+            const cRow = document.createElement('div');
+            cRow.className = 'yr-row';
+            const cLbl = document.createElement('div');
+            cLbl.style.cssText = 'font-size:12px;color:#D6D6D6;word-break:break-all;flex:1;';
+            cLbl.textContent = sel;
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'yr-action-btn';
+            delBtn.textContent = tr('Bỏ', 'Remove');
+            delBtn.onclick = () => {
+              appSettings.customBlockedSelectors = selectors.filter((_, idx) => idx !== i);
+              saveSettings();
+              renderSettingsContent(sheet);
+            };
+            cRow.appendChild(cLbl);
+            cRow.appendChild(delBtn);
+            secCustom.appendChild(cRow);
+          }
+        }
+        body.appendChild(secCustom);
+
+        const secLists = makeSec(tr(`Danh sách bộ lọc (${lists.length})`, `Filter Lists (${lists.length})`));
+        for (const item of lists) {
+          addToggleRow(
+            secLists,
+            item.label || item.id,
+            item.loaded ? tr('Đã nạp', 'Loaded') : tr('Chưa tải về máy', 'Not downloaded yet'),
+            Boolean(item.enabled),
+            (next) => {
+              if (
+                window.AndroidBridge &&
+                typeof window.AndroidBridge.setFilterListEnabled === 'function'
+              ) {
+                window.AndroidBridge.setFilterListEnabled(item.id, next);
+              }
+            }
+          );
+        }
+        body.appendChild(secLists);
+        return;
+      }
+
+      // === 6. SPONSORBLOCK ===
+      if (settingsPage === 'sponsorblock') {
+        const body = buildSheetLayout(sheet, 'SponsorBlock', 'home', null);
+
+        const secSb = makeSec(null);
+        addToggleRow(
+          secSb,
+          tr('Tự động tua qua phân đoạn', 'Auto-skip sponsor segments'),
+          null,
+          appSettings.sponsorBlockEnabled !== false,
+          (next) => {
+            appSettings.sponsorBlockEnabled = next;
+            saveSettings();
+          }
+        );
+        body.appendChild(secSb);
+
+        const secCats = makeSec(tr(`Danh mục bỏ qua (${sbCats.length})`, `Skip Categories (${sbCats.length})`));
+        const activeSet = new Set(appSettings.sponsorBlockCategories || []);
+        for (const cat of sbCats) {
+          const cRow = document.createElement('div');
+          cRow.className = 'yr-row';
+          const left = document.createElement('div');
+          left.style.cssText = 'display:flex;align-items:center;gap:10px;flex:1;min-width:0;';
+          const dot = document.createElement('span');
+          dot.style.cssText = `width:10px;height:10px;border-radius:999px;background:${cat.color};flex-shrink:0;`;
+          const text = document.createElement('div');
+          const lbl = document.createElement('div');
+          lbl.className = 'yr-row-label';
+          lbl.textContent = cat.label;
+          const desc = document.createElement('div');
+          desc.className = 'yr-row-hint';
+          desc.textContent = cat.desc;
+          text.appendChild(lbl);
+          text.appendChild(desc);
+          left.appendChild(dot);
+          left.appendChild(text);
+          cRow.appendChild(left);
+          cRow.appendChild(
+            createToggle(activeSet.has(cat.id), (next) => {
+              const cur = new Set(appSettings.sponsorBlockCategories || []);
+              if (next) cur.add(cat.id);
+              else cur.delete(cat.id);
+              appSettings.sponsorBlockCategories = Array.from(cur);
+              saveSettings();
+            })
+          );
+          secCats.appendChild(cRow);
+        }
+        body.appendChild(secCats);
+        return;
+      }
+
+      // === 7. LANGUAGE ===
+      if (settingsPage === 'language') {
+        const body = buildSheetLayout(sheet, tr('Ngôn ngữ', 'Language'), 'home', null);
+        const secLang = makeSec(tr('Chọn ngôn ngữ ứng dụng', 'App Language'));
+        const sysName = getSystemLanguage() === 'vi' ? 'Tiếng Việt' : 'English';
+        const curLang = appSettings.language || 'system';
+        const langOpts = [
+          {
+            id: 'system',
+            label: tr('Theo hệ thống Android', 'Follow Android system'),
+            desc: tr(
+              `Hiện đang nhận diện: ${sysName}. Ngôn ngữ khác ngoài Tiếng Việt/English mặc định là English.`,
+              `Detected: ${sysName}. System languages other than Vietnamese default to English.`
+            ),
+          },
+          {
+            id: 'vi',
+            label: 'Tiếng Việt',
+            desc: tr('Hiển thị toàn bộ giao diện bằng Tiếng Việt', 'Display the entire interface in Vietnamese'),
+          },
+          {
+            id: 'en',
+            label: 'English',
+            desc: tr('Hiển thị toàn bộ giao diện bằng Tiếng Anh', 'Display the entire interface in English'),
+          },
+        ];
+        for (const opt of langOpts) {
+          secLang.appendChild(
+            buildRadioRow(opt.label, opt.desc, curLang === opt.id, () => {
+              appSettings.language = opt.id;
+              saveSettings();
+              renderSettingsContent(sheet);
+            })
+          );
+        }
+        body.appendChild(secLang);
+        return;
+      }
+    };
+
+    let lastReportedOverlayOpen = false;
+
+    const openSettingsSheet = (initialPage = 'home') => {
+      ensureUiStyles();
+      settingsOpen = true;
+      settingsPage = initialPage || 'home';
+      if (window.AndroidBridge && typeof window.AndroidBridge.setWebOverlayOpen === 'function') {
+        lastReportedOverlayOpen = true;
+        window.AndroidBridge.setWebOverlayOpen(true);
+      }
+      syncBottomBar();
+
+      const mountHost = document.fullscreenElement || document.body;
+      let backdrop = document.getElementById('__yr_settings_backdrop');
+      if (!backdrop) {
+        backdrop = document.createElement('div');
+        backdrop.id = '__yr_settings_backdrop';
+        backdrop.onclick = (e) => {
+          if (e.target === backdrop) closeSettingsSheet();
+        };
+        const sheet = document.createElement('div');
+        sheet.id = '__yr_settings_sheet';
+        backdrop.appendChild(sheet);
+        mountHost.appendChild(backdrop);
+      } else if (backdrop.parentElement !== mountHost) {
+        mountHost.appendChild(backdrop);
+      }
+      const fsBar = document.getElementById('__yr_fs_bar');
+      if (fsBar) fsBar.style.display = 'none';
+      const sheet = document.getElementById('__yr_settings_sheet');
+      if (sheet) renderSettingsContent(sheet);
+      backdrop.style.display = 'flex';
+    };
+
+    window.__yrOpenAmbilightSettings = () => openSettingsSheet('ambilight');
+    window.__yrOpenAppSettings = (page) => openSettingsSheet(page || 'home');
+
+    const closeSettingsSheet = () => {
+      settingsOpen = false;
+      if (window.AndroidBridge && typeof window.AndroidBridge.setWebOverlayOpen === 'function') {
+        lastReportedOverlayOpen = false;
+        window.AndroidBridge.setWebOverlayOpen(false);
+      }
+      const backdrop = document.getElementById('__yr_settings_backdrop');
+      if (backdrop) backdrop.style.display = 'none';
+      syncBottomBar();
+    };
+
+    const initUi = () => {
+      loadSettingsFromBridge();
+      attachMediaDiagnostics();
+      syncBottomBar();
+      syncFloatPicker();
+      syncTopbarInfoButton();
+    };
+
+    if (document.body) {
+      initUi();
+    } else {
+      window.addEventListener('DOMContentLoaded', initUi, { once: true });
+    }
+    window.addEventListener('yt-navigate-finish', () => {
+      attachMediaDiagnostics();
+      syncBottomBar();
+      syncFloatPicker();
+      syncTopbarInfoButton();
+    });
+    window.addEventListener('popstate', () => {
+      syncBottomBar();
+      syncFloatPicker();
+      syncTopbarInfoButton();
+    });
+    const nativeOverlaySelector = [
+      'bottom-sheet-container > *',
+      'ytm-bottom-sheet-renderer',
+      '.bottom-sheet-layout-header-wrapper',
+      'ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]',
+      '#movie_player .ytp-popup',
+      '#movie_player .ytp-settings-menu',
+      '#movie_player .ytp-panel-menu',
+      '#movie_player .ytp-menu',
+      'ytm-menu-popup-renderer',
+      'ytm-popup-container[opened]',
+      'tp-yt-iron-dropdown[opened]',
+      '[role="dialog"]',
+      '[role="menu"]',
+    ].join(', ');
+
+    const isVisibleWebOverlay = (element) => {
+      if (!(element instanceof HTMLElement) || !element.isConnected) return false;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    window.__yrIsWebOverlayAtPoint = (normalizedX, normalizedY) => {
+      const x = Number(normalizedX) * (window.innerWidth || 1);
+      const y = Number(normalizedY) * (window.innerHeight || 1);
+      return Array.from(document.querySelectorAll(nativeOverlaySelector)).some((element) => {
+        if (!isVisibleWebOverlay(element)) return false;
+        const rect = element.getBoundingClientRect();
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+    };
+
+    const syncNativeOverlayFlag = (event) => {
+      const hasSleep = Boolean(document.getElementById('__yr_sleep_sheet'));
+      const eventTarget = event?.target instanceof Element ? event.target : null;
+      const touchStartedInOverlay = Boolean(eventTarget?.closest(nativeOverlaySelector));
+      const hasVisibleWebOverlay = Array.from(document.querySelectorAll(nativeOverlaySelector)).some(
+        isVisibleWebOverlay
+      );
+      const anyOpen = Boolean(settingsOpen || hasSleep || touchStartedInOverlay || hasVisibleWebOverlay);
+      window.__yrWebOverlayOpen = anyOpen;
+      if (anyOpen !== lastReportedOverlayOpen) {
+        lastReportedOverlayOpen = anyOpen;
+        if (window.AndroidBridge && typeof window.AndroidBridge.setWebOverlayOpen === 'function') {
+          window.AndroidBridge.setWebOverlayOpen(anyOpen);
+        }
+      }
+    };
+
+    window.addEventListener('fullscreenchange', () => {
+      syncBottomBar();
+      syncFloatPicker();
+      syncNativeOverlayFlag();
+    });
+    document.addEventListener('touchstart', syncNativeOverlayFlag, true);
+    document.addEventListener('pointerdown', syncNativeOverlayFlag, true);
+    document.addEventListener('touchend', syncNativeOverlayFlag, true);
+    document.addEventListener('pointerup', syncNativeOverlayFlag, true);
+    setInterval(syncNativeOverlayFlag, 350);
+    setInterval(() => {
+      syncBottomBar();
+      syncFloatPicker();
+      syncTopbarInfoButton();
+      attachMediaDiagnostics();
+    }, 1500);
+  } catch (e) {
+    console.error('[YoutubeRust app_ui]', e);
+  }
+})();

@@ -1,0 +1,1216 @@
+package com.youtuberust.android
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.pm.verify.domain.DomainVerificationManager
+import android.content.pm.verify.domain.DomainVerificationUserState
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.Icon
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Rational
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.Executors
+
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
+        private const val PREFS_NAME = "youtuberust_prefs"
+        private const val KEY_APP_SETTINGS = "app_settings_json"
+        private const val ACTION_PIP_PLAY = "com.youtuberust.android.PIP_PLAY"
+        private const val ACTION_PIP_PAUSE = "com.youtuberust.android.PIP_PAUSE"
+        private const val REQ_NOTIF_PERM = 2001
+    }
+
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var fullscreenContainer: FullscreenGestureFrameLayout
+    private lateinit var webView: BackgroundWebView
+
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    @Volatile
+    private var currentPageUrl: String = YOUTUBE_MOBILE_URL
+
+    @Volatile
+    private var isVideoPlaying: Boolean = false
+
+    @Volatile
+    private var videoWidth: Int = 16
+
+    @Volatile
+    private var videoHeight: Int = 9
+
+    @Volatile
+    private var videoRotationDeg: Int = 0
+
+    @Volatile
+    private var currentTitle: String = "YoutubeRust"
+
+    @Volatile
+    private var currentAuthor: String = "YouTube"
+
+    private var isLandscapeFullscreen: Boolean = false
+    @Volatile
+    private var fullscreenVideoTopPx: Int = -1
+    private var suppressAutoPipOnce: Boolean = false
+    private var isActivityResumed: Boolean = false
+    @Volatile
+    private var isWebOverlayOpen: Boolean = false
+    private var playbackServiceStarted: Boolean = false
+    private var lastServiceSyncElapsedMs: Long = 0L
+    private var lastPipRotDeg: Int = 0
+    private var currentPlaybackRate: Float = 1.0f
+    private var sleepScreenDimmed: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var sleepTimerEndElapsedMs: Long = 0L
+    private var sleepOnVideoEnd: Boolean = false
+    private val sleepTimerRunnable = Runnable { executeSleepTimerExpiry() }
+
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val diagnosticEventLock = Any()
+    private val diagnosticEvents = ArrayDeque<String>()
+
+    private fun recordDiagnosticEvent(type: String, detail: String = "") {
+        val event = JSONObject().put("at", System.currentTimeMillis()).put("type", type).put("detail", detail).toString()
+        synchronized(diagnosticEventLock) {
+            diagnosticEvents.addLast(event)
+            while (diagnosticEvents.size > 120) diagnosticEvents.removeFirst()
+        }
+    }
+
+    private fun diagnosticEventsJson(): String = synchronized(diagnosticEventLock) {
+        org.json.JSONArray(diagnosticEvents.toList()).toString()
+    }
+
+    private lateinit var scriptBackgroundPlay: String
+    private lateinit var scriptAdblockCleaner: String
+    private lateinit var scriptSponsorBlock: String
+    private lateinit var scriptAmbilight: String
+    private lateinit var scriptPlayerTools: String
+    private lateinit var scriptAppUi: String
+
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_PIP_PLAY -> {
+                    isVideoPlaying = true
+                    if (isInPictureInPictureMode) {
+                        runCatching {
+                            setPictureInPictureParams(buildPipParams(videoWidth, videoHeight, videoRotationDeg))
+                        }
+                    }
+                    setWebVideoPlaying(true)
+                }
+                ACTION_PIP_PAUSE -> {
+                    isVideoPlaying = false
+                    if (isInPictureInPictureMode) {
+                        runCatching {
+                            setPictureInPictureParams(buildPipParams(videoWidth, videoHeight, videoRotationDeg))
+                        }
+                    }
+                    setWebVideoPlaying(false)
+                }
+            }
+        }
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> pushWebBackgroundState(true)
+                Intent.ACTION_SCREEN_ON -> {
+                    if (!isInPictureInPictureMode &&
+                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                    ) {
+                        pushWebBackgroundState(false)
+                    }
+                }
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        WebView.setWebContentsDebuggingEnabled(true)
+
+        val filtersDir = File(filesDir, "filters").apply { mkdirs() }
+        RustBridge.nativeInit(filtersDir.absolutePath)
+        syncNativeAdblockFlagFromPrefs()
+
+        scriptBackgroundPlay = readAsset("scripts/background_play.js")
+        scriptAdblockCleaner = readAsset("scripts/adblock_cleaner.js")
+        scriptSponsorBlock = readAsset("scripts/sponsorblock.js")
+        scriptAmbilight = readAsset("scripts/ambilight.js")
+        scriptPlayerTools = readAsset("scripts/player_tools.js")
+        scriptAppUi = readAsset("scripts/app_ui.js")
+
+        PlaybackService.onSetPlayingCallback = { play ->
+            setWebVideoPlaying(play)
+        }
+        PlaybackService.onSeekToCallback = { posMs ->
+            runOnUiThread {
+                webView.evaluateJavascript(
+                    "window.__yrSeekVideoTo && window.__yrSeekVideoTo(${posMs / 1000.0});",
+                    null
+                )
+            }
+        }
+        PlaybackService.onStoppedCallback = {
+            playbackServiceStarted = false
+            isVideoPlaying = false
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQ_NOTIF_PERM
+                )
+            }
+        }
+
+        val pipFilter = IntentFilter().apply {
+            addAction(ACTION_PIP_PLAY)
+            addAction(ACTION_PIP_PAUSE)
+        }
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(pipReceiver, pipFilter, RECEIVER_NOT_EXPORTED)
+            registerReceiver(screenReceiver, screenFilter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(pipReceiver, pipFilter)
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenReceiver, screenFilter)
+        }
+
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0F0F0F"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        fullscreenContainer = FullscreenGestureFrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            canInterceptGesture = { !isWebOverlayOpen }
+            onTouchDiagnostic = { action, x, y, detail ->
+                recordDiagnosticEvent("native-touch:fullscreen-$action", "x=${(x * 100).toInt()}%,y=${(y * 100).toInt()}%,$detail")
+            }
+            currentBrightnessProvider = { window.attributes.screenBrightness }
+            onBrightnessChange = { value ->
+                sleepScreenDimmed = false
+                window.attributes = window.attributes.apply {
+                    screenBrightness = value.coerceIn(0.01f, 1f)
+                }
+            }
+            currentPlaybackRateProvider = { currentPlaybackRate }
+            videoTopPxProvider = { fullscreenVideoTopPx }
+            isLandscapeProvider = { isLandscapeFullscreen }
+            onSpeedChange = { rate ->
+                currentPlaybackRate = rate
+                val rStr = String.format(java.util.Locale.US, "%.2f", rate)
+                webView.evaluateJavascript(
+                    "window.__yrSetPlaybackRate && window.__yrSetPlaybackRate($rStr, false);",
+                    null
+                )
+            }
+            onSpeedCommit = { rate ->
+                currentPlaybackRate = rate
+                val rStr = String.format(java.util.Locale.US, "%.2f", rate)
+                webView.evaluateJavascript(
+                    "window.__yrSetPlaybackRate && window.__yrSetPlaybackRate($rStr, true);",
+                    null
+                )
+            }
+        }
+
+        webView = BackgroundWebView(this).apply {
+            setBackgroundColor(Color.parseColor("#0F0F0F"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        configureWebView(webView)
+        var nativeTapDownX = 0f
+        var nativeTapDownY = 0f
+        var nativeTapDownAt = 0L
+        var nativeTapCandidate = false
+        val nativeTapSlop = ViewConfiguration.get(this).scaledTouchSlop
+        webView.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    nativeTapDownX = event.x
+                    nativeTapDownY = event.y
+                    nativeTapDownAt = SystemClock.uptimeMillis()
+                    nativeTapCandidate = true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - nativeTapDownX
+                    val dy = event.y - nativeTapDownY
+                    if (kotlin.math.abs(dx) > nativeTapSlop || kotlin.math.abs(dy) > nativeTapSlop) {
+                        nativeTapCandidate = false
+                    }
+                }
+                android.view.MotionEvent.ACTION_POINTER_DOWN,
+                android.view.MotionEvent.ACTION_CANCEL -> nativeTapCandidate = false
+                android.view.MotionEvent.ACTION_UP -> {
+                    val elapsed = SystemClock.uptimeMillis() - nativeTapDownAt
+                    if (nativeTapCandidate && elapsed <= 500L && view.width > 0 && view.height > 0) {
+                        val nx = (event.x / view.width).coerceIn(0f, 1f)
+                        val ny = (event.y / view.height).coerceIn(0f, 1f)
+                        recordDiagnosticEvent("native-touch:webview-tap", "x=${(nx * 100).toInt()}%,y=${(ny * 100).toInt()}")
+                        val jsX = String.format(java.util.Locale.US, "%.5f", nx)
+                        val jsY = String.format(java.util.Locale.US, "%.5f", ny)
+                        webView.evaluateJavascript(
+                            "(() => { if (typeof window.__yrOnNativePlayerTap !== 'function') return 'missing'; return window.__yrOnNativePlayerTap($jsX,$jsY); })();"
+                        ) { result ->
+                            recordDiagnosticEvent("native-touch:webview-tap-result", result?.take(120) ?: "null")
+                        }
+                    }
+                    nativeTapCandidate = false
+                }
+            }
+            false
+        }
+        rootContainer.addView(webView)
+        rootContainer.addView(fullscreenContainer)
+        setContentView(rootContainer)
+
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = false
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val lp = webView.layoutParams as FrameLayout.LayoutParams
+            var left = 0
+            var top = 0
+            var right = 0
+            var bottom = 0
+            if (customView == null && !isInPictureInPictureMode) {
+                val bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout() or
+                        WindowInsetsCompat.Type.ime()
+                )
+                left = bars.left
+                top = bars.top
+                right = bars.right
+                bottom = bars.bottom
+            }
+            if (lp.leftMargin != left || lp.topMargin != top || lp.rightMargin != right || lp.bottomMargin != bottom) {
+                lp.setMargins(left, top, right, bottom)
+                webView.layoutParams = lp
+            }
+            insets
+        }
+        ViewCompat.requestApplyInsets(rootContainer)
+        YouTubeNotificationJobService.syncSchedule(this, YouTubeNotificationPoller.isEnabled(this))
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                saveVideoStateThen {
+                    if (customView != null) {
+                        exitHtmlFullscreen()
+                    } else if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        finish()
+                    }
+                }
+            }
+        })
+
+        webView.loadUrl(resolveIncomingYouTubeUrl(intent) ?: YOUTUBE_MOBILE_URL)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = resolveIncomingYouTubeUrl(intent) ?: return
+        saveVideoStateThen { webView.loadUrl(url) }
+    }
+
+    private fun saveVideoStateThen(action: () -> Unit) {
+        if (!::webView.isInitialized) {
+            action()
+            return
+        }
+        webView.evaluateJavascript(
+            "window.__yrSaveVideoStateNow ? window.__yrSaveVideoStateNow() : false;"
+        ) { action() }
+    }
+
+    private fun resolveIncomingYouTubeUrl(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val uri = intent.data ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        if (host == "youtu.be") {
+            val id = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
+            val t = uri.getQueryParameter("t")
+            return if (t.isNullOrBlank()) {
+                "https://m.youtube.com/watch?v=$id"
+            } else {
+                "https://m.youtube.com/watch?v=$id&t=$t"
+            }
+        }
+        if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+            return uri.buildUpon().scheme("https").authority("m.youtube.com").build().toString()
+        }
+        return null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(wv: BackgroundWebView) {
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = userAgentString.replace("; wv", "")
+        }
+
+        wv.addJavascriptInterface(AndroidJsBridge(), "AndroidBridge")
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url?.toString() ?: return false
+                if (RustBridge.nativeIsAllowedInApp(url)) {
+                    return false
+                }
+                if (url.startsWith("https://") || url.startsWith("http://")) {
+                    suppressAutoPipOnce = true
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                }
+                return true
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val req = request ?: return null
+                val url = req.url?.toString() ?: return null
+                if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                    return null
+                }
+
+                val resourceType = inferResourceType(req)
+                val sourceUrl = currentPageUrl
+                if (RustBridge.nativeShouldBlockUrl(url, sourceUrl, resourceType)) {
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        403,
+                        "Blocked by YoutubeRust",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return null
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                recordDiagnosticEvent("webview:navigation-start", runCatching { Uri.parse(url.orEmpty()).path.orEmpty() }.getOrDefault(""))
+                isWebOverlayOpen = false
+                if (!url.isNullOrBlank()) {
+                    currentPageUrl = url
+                }
+                injectAllScripts(view, url)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                if (!url.isNullOrBlank()) {
+                    currentPageUrl = url
+                }
+                if (!url.isNullOrBlank() && !RustBridge.nativeIsGoogleAuthUrl(url) && url.contains("youtube.com")) {
+                    view?.evaluateJavascript(scriptBackgroundPlay, null)
+                }
+                injectRustCosmeticCss(view, url)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                recordDiagnosticEvent("webview:navigation-finished", runCatching { Uri.parse(url.orEmpty()).path.orEmpty() }.getOrDefault(""))
+                if (!url.isNullOrBlank()) {
+                    currentPageUrl = url
+                }
+                injectAllScripts(view, url)
+            }
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) return
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customViewCallback = callback
+                isLandscapeFullscreen = false
+
+                fullscreenContainer.addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+                fullscreenContainer.visibility = View.VISIBLE
+
+                // Lock fullscreen in portrait mode by default, ignoring Android auto-rotation
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                setSystemBarsHidden(true)
+                ViewCompat.requestApplyInsets(rootContainer)
+
+                webView.evaluateJavascript(
+                    "window.__yrOnFullscreenChanged && window.__yrOnFullscreenChanged(true, false);",
+                    null
+                )
+            }
+
+            override fun onHideCustomView() {
+                exitHtmlFullscreen()
+            }
+        }
+    }
+
+    private fun exitHtmlFullscreen() {
+        val view = customView ?: return
+        fullscreenContainer.removeView(view)
+        fullscreenContainer.visibility = View.GONE
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        isLandscapeFullscreen = false
+        fullscreenVideoTopPx = -1
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        setSystemBarsHidden(false)
+        ViewCompat.requestApplyInsets(rootContainer)
+        webView.evaluateJavascript(
+            "window.__yrOnFullscreenChanged && window.__yrOnFullscreenChanged(false, false);",
+            null
+        )
+    }
+
+    private fun setSystemBarsHidden(hidden: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (hidden) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun injectAllScripts(view: WebView?, url: String?) {
+        val wv = view ?: return
+        val u = url ?: return
+        if (RustBridge.nativeIsGoogleAuthUrl(u)) return
+        if (!u.contains("youtube.com")) return
+
+        wv.evaluateJavascript(scriptBackgroundPlay, null)
+        wv.evaluateJavascript(scriptAdblockCleaner, null)
+        injectRustCosmeticCss(wv, u)
+        wv.evaluateJavascript(scriptSponsorBlock, null)
+        wv.evaluateJavascript(scriptAmbilight, null)
+        wv.evaluateJavascript(scriptPlayerTools, null)
+        wv.evaluateJavascript(scriptAppUi, null)
+    }
+
+    private fun setWebVideoPlaying(play: Boolean) {
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.__yrSetVideoPlaying && window.__yrSetVideoPlaying($play);",
+                null
+            )
+        }
+    }
+
+    private fun pushWebBackgroundState(bg: Boolean) {
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.__yrSetBackgroundState && window.__yrSetBackgroundState($bg);",
+                null
+            )
+        }
+    }
+
+    private fun injectRustCosmeticCss(view: WebView?, url: String?) {
+        val wv = view ?: return
+        val u = url ?: return
+        if (RustBridge.nativeIsGoogleAuthUrl(u)) return
+        val css = RustBridge.nativeGetCosmeticCss(u)
+        if (css.isNotEmpty()) {
+            val quoted = JSONObject.quote(css)
+            wv.evaluateJavascript(
+                "window.__yrApplyRustCosmeticCss && window.__yrApplyRustCosmeticCss($quoted);",
+                null
+            )
+        }
+    }
+
+    private fun inferResourceType(req: WebResourceRequest): String {
+        if (req.isForMainFrame) return "document"
+        val url = req.url?.toString()?.lowercase() ?: ""
+        val accept = (req.requestHeaders["Accept"] ?: "").lowercase()
+        return when {
+            accept.contains("text/css") || url.endsWith(".css") -> "stylesheet"
+            accept.contains("image/") || url.contains(".png") || url.contains(".jpg") || url.contains(".webp") -> "image"
+            accept.contains("javascript") || url.endsWith(".js") -> "script"
+            url.contains("videoplayback") -> "media"
+            accept.contains("application/json") || url.contains("/youtubei/") || url.contains("/api/") -> "xmlhttprequest"
+            else -> "other"
+        }
+    }
+
+    private fun buildPipParams(vw: Int, vh: Int, rotDeg: Int): PictureInPictureParams {
+        val swapped = (rotDeg % 180) != 0
+        val w = (if (swapped) vh else vw).coerceAtLeast(1)
+        val h = (if (swapped) vw else vh).coerceAtLeast(1)
+        val ratio = (w.toDouble() / h.toDouble()).coerceIn(0.45, 2.35)
+        val rational = Rational((ratio * 1000).toInt(), 1000)
+
+        val pipAction = if (isVideoPlaying) ACTION_PIP_PAUSE else ACTION_PIP_PLAY
+        val pipReqCode = if (isVideoPlaying) 102 else 101
+        val toggleIntent = Intent(pipAction).setPackage(packageName)
+        val togglePi = PendingIntent.getBroadcast(
+            this,
+            pipReqCode,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val icon = Icon.createWithResource(
+            this,
+            if (isVideoPlaying) R.drawable.ic_pause else R.drawable.ic_play
+        )
+        val title = if (isVideoPlaying) {
+            AppLang.t(this, "Tạm dừng", "Pause")
+        } else {
+            AppLang.t(this, "Phát", "Play")
+        }
+        val action = RemoteAction(icon, title, title, togglePi)
+
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(rational)
+            .setActions(listOf(action))
+            .build()
+    }
+
+    private fun enterNativePip(vw: Int = videoWidth, vh: Int = videoHeight, rotDeg: Int = videoRotationDeg) {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        if (customView != null) {
+            exitHtmlFullscreen()
+        }
+        webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(true);", null)
+        runCatching {
+            enterPictureInPictureMode(buildPipParams(vw, vh, rotDeg))
+        }.onFailure {
+            webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(false);", null)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (suppressAutoPipOnce) {
+            suppressAutoPipOnce = false
+            return
+        }
+        if (isVideoPlaying && !isInPictureInPictureMode) {
+            enterNativePip()
+        }
+    }
+
+    override fun onPause() {
+        recordDiagnosticEvent("activity:pause")
+        isActivityResumed = false
+        syncKeepScreenOn()
+        pushWebBackgroundState(true)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        isActivityResumed = false
+        syncKeepScreenOn()
+        pushWebBackgroundState(true)
+        super.onStop()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        restoreSleepBrightnessIfNeeded()
+    }
+
+    override fun onResume() {
+        recordDiagnosticEvent("activity:resume")
+        super.onResume()
+        isActivityResumed = true
+        restoreSleepBrightnessIfNeeded()
+        webView.onResume()
+        webView.resumeTimers()
+        if (!isInPictureInPictureMode) {
+            pushWebBackgroundState(false)
+        }
+        syncKeepScreenOn()
+    }
+
+    private fun performHardReload() {
+        val target = webView.url?.takeIf { it.isNotBlank() } ?: currentPageUrl
+        recordDiagnosticEvent("webview:hard-reload", Uri.parse(target).path.orEmpty())
+        Toast.makeText(this, AppLang.t(this, "Đang tải lại trang…", "Reloading page…"), Toast.LENGTH_SHORT).show()
+        webView.clearCache(true)
+        webView.loadUrl(target, mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache"))
+    }
+
+    private fun syncKeepScreenOn() {
+        val shouldKeepOn = isVideoPlaying && isActivityResumed && !isInPictureInPictureMode
+        if (shouldKeepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun restoreSleepBrightnessIfNeeded() {
+        if (!sleepScreenDimmed) return
+        sleepScreenDimmed = false
+        window.attributes = window.attributes.apply {
+            screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+    }
+
+    private fun sleepAdminComponent(): ComponentName =
+        ComponentName(this, SleepAdminReceiver::class.java)
+
+    private fun isSleepAdminActive(): Boolean {
+        val dpm = getSystemService(DevicePolicyManager::class.java) ?: return false
+        return dpm.isAdminActive(sleepAdminComponent())
+    }
+
+    private fun requestSleepAdmin() {
+        suppressAutoPipOnce = true
+        runCatching {
+            startActivity(
+                Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                    .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, sleepAdminComponent())
+                    .putExtra(
+                        DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        AppLang.t(
+                            this,
+                            "Cho phép YoutubeRust tự động tắt màn hình khi hẹn giờ ngủ hoặc tạm dừng quá 1 phút.",
+                            "Allow YoutubeRust to turn off the screen automatically for Sleep Timer or after 1 minute paused."
+                        )
+                    )
+            )
+        }
+    }
+
+    private fun lockScreenNow() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val dpm = getSystemService(DevicePolicyManager::class.java)
+        if (dpm != null && dpm.isAdminActive(sleepAdminComponent())) {
+            dpm.lockNow()
+            return
+        }
+        sleepScreenDimmed = true
+        window.attributes = window.attributes.apply { screenBrightness = 0.01f }
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (!prefs.getBoolean("sleep_admin_asked", false)) {
+            prefs.edit().putBoolean("sleep_admin_asked", true).apply()
+            requestSleepAdmin()
+        }
+    }
+
+    private fun executeSleepTimerExpiry() {
+        sleepTimerEndElapsedMs = 0L
+        sleepOnVideoEnd = false
+        webView.evaluateJavascript(
+            "window.__yrOnSleepTimerExpired && window.__yrOnSleepTimerExpired();",
+            null
+        )
+        setWebVideoPlaying(false)
+        stopService(Intent(this, PlaybackService::class.java))
+        playbackServiceStarted = false
+        isVideoPlaying = false
+        lockScreenNow()
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pushWebBackgroundState(isInPictureInPictureMode)
+        syncKeepScreenOn()
+        ViewCompat.requestApplyInsets(rootContainer)
+        webView.evaluateJavascript(
+            "window.__yrSetPipMode && window.__yrSetPipMode($isInPictureInPictureMode);",
+            null
+        )
+    }
+
+    private fun syncNativeAdblockFlagFromPrefs() {
+        val raw = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_APP_SETTINGS, null) ?: return
+        runCatching {
+            val obj = JSONObject(raw)
+            if (obj.has("adblockEnabled")) {
+                RustBridge.nativeSetAdblockEnabled(obj.getBoolean("adblockEnabled"))
+            }
+        }
+    }
+
+    private fun readAsset(assetPath: String): String {
+        return assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(sleepTimerRunnable)
+        runCatching { unregisterReceiver(pipReceiver) }
+        runCatching { unregisterReceiver(screenReceiver) }
+        PlaybackService.onSetPlayingCallback = null
+        PlaybackService.onSeekToCallback = null
+        PlaybackService.onStoppedCallback = null
+        ioExecutor.shutdown()
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    inner class AndroidJsBridge {
+        @JavascriptInterface
+        fun getBlockedCount(): Long = RustBridge.nativeGetBlockedCount()
+
+        @JavascriptInterface
+        fun setAdblockEnabled(enabled: Boolean) {
+            RustBridge.nativeSetAdblockEnabled(enabled)
+        }
+
+        @JavascriptInterface
+        fun getAdblockStatusJson(): String = RustBridge.nativeGetStatusJson()
+
+        @JavascriptInterface
+        fun setFilterListEnabled(listId: String, enabled: Boolean): String {
+            return RustBridge.nativeSetListEnabled(listId, enabled)
+        }
+
+        @JavascriptInterface
+        fun updateFiltersNowAsync() {
+            ioExecutor.execute {
+                val resultJson = RustBridge.nativeUpdateFiltersNow()
+                val quoted = JSONObject.quote(resultJson)
+                runOnUiThread {
+                    webView.evaluateJavascript(
+                        "window.__yrOnFiltersUpdated && window.__yrOnFiltersUpdated($quoted);",
+                        null
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun getSystemLanguage(): String = AppLang.systemLang()
+
+        @JavascriptInterface
+        fun getAppSettingsJson(): String {
+            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getString(KEY_APP_SETTINGS, "{}") ?: "{}"
+        }
+
+        @JavascriptInterface
+        fun saveAppSettingsJson(json: String) {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_APP_SETTINGS, json)
+                .apply()
+            runCatching {
+                val obj = JSONObject(json)
+                if (obj.has("adblockEnabled")) {
+                    RustBridge.nativeSetAdblockEnabled(obj.getBoolean("adblockEnabled"))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveVideoState(videoId: String, stateJson: String): String =
+            RustBridge.nativeSaveVideoState(videoId, stateJson)
+
+        @JavascriptInterface
+        fun loadVideoState(videoId: String): String =
+            RustBridge.nativeLoadVideoState(videoId)
+
+        @JavascriptInterface
+        fun saveDiagnosticReport(reportJson: String): String =
+            RustBridge.nativeSaveDiagnosticReport(reportJson)
+
+        @JavascriptInterface
+        fun reloadPage() {
+            runOnUiThread {
+                saveVideoStateThen { performHardReload() }
+            }
+        }
+
+        @JavascriptInterface
+        fun getNativeDiagnosticEvents(): String = diagnosticEventsJson()
+
+        @JavascriptInterface
+        fun enterPip(vw: Int, vh: Int, rotDeg: Int) {
+            runOnUiThread {
+                enterNativePip(vw, vh, rotDeg)
+            }
+        }
+
+        @JavascriptInterface
+        fun setLandscapeFullscreen(landscape: Boolean) {
+            runOnUiThread {
+                if (customView == null) return@runOnUiThread
+                isLandscapeFullscreen = landscape
+                requestedOrientation = if (landscape) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+                webView.evaluateJavascript(
+                    "window.__yrOnFullscreenChanged && window.__yrOnFullscreenChanged(true, $landscape);",
+                    null
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun isSleepAdminActive(): Boolean = this@MainActivity.isSleepAdminActive()
+
+        @JavascriptInterface
+        fun requestSleepAdmin() {
+            runOnUiThread { this@MainActivity.requestSleepAdmin() }
+        }
+
+        @JavascriptInterface
+        fun isDefaultLinkHandlerEnabled(): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val dvm = getSystemService(DomainVerificationManager::class.java) ?: return false
+                val state = runCatching { dvm.getDomainVerificationUserState(packageName) }.getOrNull()
+                return state?.isLinkHandlingAllowed == true
+            }
+            return false
+        }
+
+        @JavascriptInterface
+        fun openDefaultLinksSettings() {
+            runOnUiThread {
+                suppressAutoPipOnce = true
+                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Intent(
+                        Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                } else {
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                }
+                runCatching { startActivity(intent) }.onFailure {
+                    runCatching {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setFullscreenGesturesEnabled(enabled: Boolean) {
+            runOnUiThread {
+                fullscreenContainer.gesturesEnabled = enabled
+            }
+        }
+
+        @JavascriptInterface
+        fun onPlaybackRateReported(rate: Float) {
+            if (rate in 0.25f..3.0f) {
+                currentPlaybackRate = rate
+            }
+        }
+
+        @JavascriptInterface
+        fun onFullscreenVideoTopPx(topPx: Int) {
+            fullscreenVideoTopPx = topPx
+        }
+
+        @JavascriptInterface
+        fun isDeviceCharging(): Boolean {
+            val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+            val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+            val plugged = intent.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)
+            return status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == android.os.BatteryManager.BATTERY_STATUS_FULL ||
+                plugged != 0
+        }
+
+        @JavascriptInterface
+        fun triggerPauseToBackgroundPlay() {
+            runOnUiThread {
+                val pm = getSystemService(PowerManager::class.java)
+                if (!isActivityResumed || pm?.isInteractive != true) {
+                    return@runOnUiThread
+                }
+                pushWebBackgroundState(true)
+                setWebVideoPlaying(true)
+                lockScreenNow()
+            }
+        }
+
+        @JavascriptInterface
+        fun getNetworkType(): String {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return "unknown"
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "none"
+            return when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+                else -> "other"
+            }
+        }
+
+        @JavascriptInterface
+        fun setWebOverlayOpen(open: Boolean) {
+            if (isWebOverlayOpen != open) {
+                isWebOverlayOpen = open
+                recordDiagnosticEvent(if (open) "web-overlay:open" else "web-overlay:closed", "")
+            }
+        }
+
+        @JavascriptInterface
+        fun shareText(title: String, url: String) {
+            val cleanUrl = url.trim()
+            if (cleanUrl.isBlank()) return
+            val cleanTitle = title.trim()
+            val text = if (cleanTitle.isNotBlank()) "$cleanTitle\n$cleanUrl" else cleanUrl
+            runOnUiThread {
+                suppressAutoPipOnce = true
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (cleanTitle.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, cleanTitle)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                runCatching {
+                    startActivity(
+                        Intent.createChooser(
+                            sendIntent,
+                            AppLang.t(this@MainActivity, "Chia sẻ qua", "Share via")
+                        )
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveYouTubeApiContext(json: String) {
+            YouTubeNotificationPoller.saveApiContext(this@MainActivity, json)
+        }
+
+        @JavascriptInterface
+        fun setYouTubeNotiEnabled(enabled: Boolean) {
+            YouTubeNotificationPoller.setEnabled(this@MainActivity, enabled)
+            YouTubeNotificationJobService.syncSchedule(this@MainActivity, enabled)
+        }
+
+        @JavascriptInterface
+        fun checkYouTubeNotificationsNowAsync(forceLatest: Boolean) {
+            ioExecutor.execute {
+                val res = runCatching {
+                    YouTubeNotificationPoller.checkNow(this@MainActivity, forceLatest)
+                }.getOrElse { "error:${it.message}" }
+                val escaped = JSONObject.quote(res)
+                runOnUiThread {
+                    webView.evaluateJavascript(
+                        "window.__yrOnYtNotiCheckResult && window.__yrOnYtNotiCheckResult($escaped);",
+                        null
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setSleepTimerMinutes(minutes: Int) {
+            runOnUiThread {
+                mainHandler.removeCallbacks(sleepTimerRunnable)
+                when {
+                    minutes > 0 -> {
+                        sleepOnVideoEnd = false
+                        val delayMs = minutes * 60_000L
+                        sleepTimerEndElapsedMs = SystemClock.elapsedRealtime() + delayMs
+                        mainHandler.postDelayed(sleepTimerRunnable, delayMs)
+                    }
+                    minutes == -1 -> {
+                        sleepOnVideoEnd = true
+                        sleepTimerEndElapsedMs = 0L
+                    }
+                    else -> {
+                        sleepOnVideoEnd = false
+                        sleepTimerEndElapsedMs = 0L
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun getSleepTimerStateJson(): String {
+            val mode = when {
+                sleepOnVideoEnd -> "end_of_video"
+                sleepTimerEndElapsedMs > 0L -> "minutes"
+                else -> "off"
+            }
+            val remSec = if (sleepTimerEndElapsedMs > 0L) {
+                ((sleepTimerEndElapsedMs - SystemClock.elapsedRealtime()) / 1000L).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            return JSONObject().apply {
+                put("mode", mode)
+                put("remainingSec", remSec)
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun triggerSleepTimerStopAndLock() {
+            runOnUiThread {
+                mainHandler.removeCallbacks(sleepTimerRunnable)
+                executeSleepTimerExpiry()
+            }
+        }
+
+        @JavascriptInterface
+        fun onPlaybackStateChanged(
+            playing: Boolean,
+            title: String,
+            author: String,
+            vw: Int,
+            vh: Int,
+            rotDeg: Int,
+            posMs: Long,
+            durMs: Long
+        ) {
+            val metaOrStateChanged =
+                (playing != isVideoPlaying) || (title != currentTitle) || (author != currentAuthor)
+            val pipChanged = metaOrStateChanged || (rotDeg != lastPipRotDeg)
+            isVideoPlaying = playing
+            currentTitle = title
+            currentAuthor = author
+            if (vw > 0) videoWidth = vw
+            if (vh > 0) videoHeight = vh
+            videoRotationDeg = rotDeg
+            lastPipRotDeg = rotDeg
+            runOnUiThread { syncKeepScreenOn() }
+
+            val now = android.os.SystemClock.elapsedRealtime()
+            val shouldSyncService =
+                (playing && !playbackServiceStarted) ||
+                    (playbackServiceStarted && metaOrStateChanged) ||
+                    (playbackServiceStarted && playing && (now - lastServiceSyncElapsedMs >= 10_000L))
+
+            if (shouldSyncService) {
+                playbackServiceStarted = true
+                lastServiceSyncElapsedMs = now
+                runOnUiThread {
+                    PlaybackService.updateState(
+                        this@MainActivity,
+                        playing,
+                        title,
+                        author,
+                        posMs,
+                        durMs
+                    )
+                }
+            }
+
+            if (pipChanged && isInPictureInPictureMode) {
+                runOnUiThread {
+                    runCatching {
+                        setPictureInPictureParams(buildPipParams(videoWidth, videoHeight, videoRotationDeg))
+                    }
+                }
+            }
+        }
+    }
+}

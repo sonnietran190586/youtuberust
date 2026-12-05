@@ -1,0 +1,14 @@
+# Android/Gradle generated files and machine-local SDK configuration
+.gradle/
+**/.gradle/
+.kotlin/
+**/.kotlin/
+**/build/
+**/local.properties
+
+# Rust build output
+**/target/
+
+# Versioned APKs and test captures stay in the workspace; the final APK is
+# selectively included in the v0.2.16 release commit.
+output/

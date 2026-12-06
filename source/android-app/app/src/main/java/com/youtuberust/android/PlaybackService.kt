@@ -264,7 +264,7 @@ class PlaybackService : Service() {
         val closeLabel = AppLang.t(this, "Đóng", "Close")
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_play)
+            .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(launcherBitmap)
             .setContentTitle(currentTitle)
             .setContentText(currentAuthor)

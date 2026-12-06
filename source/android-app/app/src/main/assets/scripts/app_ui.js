@@ -1106,17 +1106,18 @@
         btn.type = 'button';
         btn.setAttribute('aria-label', tr('Công cụ YoutubeRust','YoutubeRust tools'));
         const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        icon.setAttribute('viewBox', '0 0 1024 1024');
+        icon.setAttribute('viewBox', '68 62 124 132');
         icon.setAttribute('width', '22');
         icon.setAttribute('height', '22');
-        icon.setAttribute('fill', 'currentColor');
+        icon.setAttribute('fill', '#ffffff');
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('fill', '#ffffff');
         path.setAttribute(
           'd',
-          'M347.1872 81.92h-122.88A127.1296 127.1296 0 0 0 97.28 208.7424v122.88a127.1296 127.1296 0 0 0 126.976 126.976h122.88a127.1296 127.1296 0 0 0 126.976-126.976v-122.88A127.1296 127.1296 0 0 0 347.1872 81.92z m65.536 249.7024a65.6384 65.6384 0 0 1-65.536 65.536h-122.88A65.5872 65.5872 0 0 1 158.72 331.4688v-122.88A65.5872 65.5872 0 0 1 224.4096 143.36h122.88a65.6384 65.6384 0 0 1 65.536 65.536zM347.1872 565.5552h-122.88A127.1296 127.1296 0 0 0 97.28 692.5312v122.88A127.1296 127.1296 0 0 0 224.4096 942.08h122.88a127.1296 127.1296 0 0 0 126.976-126.976v-122.88a127.1296 127.1296 0 0 0-127.0784-126.6688z m65.536 249.7024A65.6384 65.6384 0 0 1 347.1872 880.64h-122.88A65.5872 65.5872 0 0 1 158.72 815.2576v-122.88a65.5872 65.5872 0 0 1 65.536-65.536h122.88a65.6384 65.6384 0 0 1 65.536 65.536zM820.0704 81.92h-122.88a127.1296 127.1296 0 0 0-126.976 126.976v122.88a127.1296 127.1296 0 0 0 126.976 126.976h122.88A127.1296 127.1296 0 0 0 947.2 331.4688v-122.88A127.1296 127.1296 0 0 0 820.0704 81.92zM885.76 331.4688a65.5872 65.5872 0 0 1-65.536 65.536h-122.88a65.6384 65.6384 0 0 1-65.536-65.536v-122.88A65.6384 65.6384 0 0 1 697.2928 143.36h122.88A65.5872 65.5872 0 0 1 885.76 208.7424zM916.48 565.5552a30.72 30.72 0 0 0-30.72 30.72V911.36a30.72 30.72 0 0 0 61.44 0v-315.0848a30.72 30.72 0 0 0-30.72-30.72zM601.0368 565.5552a30.72 30.72 0 0 0-30.72 30.72v62.4128a30.72 30.72 0 0 0 61.44 0v-62.4128a30.72 30.72 0 0 0-30.72-30.72zM601.0368 723.1488a30.72 30.72 0 0 0-30.72 30.72V911.36a30.72 30.72 0 0 0 61.44 0v-157.4912a30.72 30.72 0 0 0-30.72-30.72zM758.6816 565.5552a30.72 30.72 0 0 0-30.72 30.72v188.6208a30.72 30.72 0 0 0 61.44 0v-188.6208a30.72 30.72 0 0 0-30.72-30.72zM758.6816 839.68a30.72 30.72 0 0 0-30.72 30.72v40.96a30.72 30.72 0 1 0 61.44 0v-40.96a30.72 30.72 0 0 0-30.72-30.72z'
+          'M88.8 69.6 L171.2 117.2 L171.2 138.8 L157.2 146.9 L138.4 136.1 L152.5 128.0 L107.3 101.9 L107.3 110.0 L88.8 99.3 Z M88.8 108.3 L107.3 119.0 L107.3 127.1 L171.2 164.0 L171.2 185.6 L88.8 138.0 Z M88.8 147.0 L122.2 166.3 L88.8 185.6 Z'
         );
         icon.appendChild(path);
-        icon.style.cssText = 'display:block;width:22px;height:22px;flex:0 0 22px;color:currentColor;pointer-events:none;';
+        icon.style.cssText = 'display:block;width:22px;height:22px;flex:0 0 22px;color:#ffffff;pointer-events:none;';
         btn.appendChild(icon);
         btn.style.cssText = 'box-sizing:border-box;flex:0 0 40px;width:40px;min-width:40px;height:40px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;color:#fff;font:700 19px/1 Roboto,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;position:relative;z-index:2147483640;';
       }

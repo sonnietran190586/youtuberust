@@ -8,6 +8,20 @@
   <strong>Android YouTube WebView client powered by a Rust core (`rust-core` via JNI) — AdBlock, SponsorBlock, native PiP, background playback, ambient light, and smart video controls.</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/sonnietran190586/youtuberust/releases/latest">
+    <img src="https://img.shields.io/badge/Download-APK%20v1.0.0-F25C22?style=for-the-badge&logo=android&logoColor=white" alt="Download APK v1.0.0" />
+  </a>
+</p>
+
+---
+
+## Download & Install
+
+1. Go to the [**Latest Release (Releases)**](https://github.com/sonnietran190586/youtuberust/releases/latest) page.
+2. Download **`YoutubeRust-v1.0.0.apk`** (Android 8.0+ / `arm64-v8a`).
+3. Open the downloaded `.apk` on your Android device and allow **Install from unknown sources** if prompted.
+
 ---
 
 ## Features

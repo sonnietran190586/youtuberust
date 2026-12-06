@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private var fullscreenVideoTopPx: Int = -1
     private var suppressAutoPipOnce: Boolean = false
     private var isActivityResumed: Boolean = false
+    private var resyncPlayerAfterPipExit: Boolean = false
     @Volatile
     private var isWebOverlayOpen: Boolean = false
     private var playbackServiceStarted: Boolean = false
@@ -121,8 +122,21 @@ class MainActivity : AppCompatActivity() {
         val event = JSONObject().put("at", System.currentTimeMillis()).put("type", type).put("detail", detail).toString()
         synchronized(diagnosticEventLock) {
             diagnosticEvents.addLast(event)
-            while (diagnosticEvents.size > 120) diagnosticEvents.removeFirst()
+            while (diagnosticEvents.size > 240) diagnosticEvents.removeFirst()
         }
+    }
+
+    private fun diagnosticLifecycleDetail(): String {
+        val webViewState = if (::webView.isInitialized) {
+            "webViewVisible=${webView.visibility == View.VISIBLE},webViewShown=${webView.isShown}," +
+                "webViewAttached=${webView.isAttachedToWindow},webViewFocused=${webView.hasWindowFocus()}," +
+                "webViewSize=${webView.width}x${webView.height},webViewAlpha=${webView.alpha}"
+        } else {
+            "webView=uninitialized"
+        }
+        return "pip=$isInPictureInPictureMode,resumed=$isActivityResumed,videoPlaying=$isVideoPlaying," +
+            "webOverlay=$isWebOverlayOpen,fullscreen=${customView != null}," +
+            "windowFocus=${window.decorView.hasWindowFocus()},$webViewState"
     }
 
     private fun diagnosticEventsJson(): String = synchronized(diagnosticEventLock) {
@@ -486,6 +500,17 @@ class MainActivity : AppCompatActivity() {
                 return null
             }
 
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                recordDiagnosticEvent(
+                    "webview:render-process-gone",
+                    "didCrash=${detail?.didCrash()},rendererPriority=${detail?.rendererPriorityAtExit()},${diagnosticLifecycleDetail()}"
+                )
+                return super.onRenderProcessGone(view, detail)
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 recordDiagnosticEvent("webview:navigation-start", runCatching { Uri.parse(url.orEmpty()).path.orEmpty() }.getOrDefault(""))
                 isWebOverlayOpen = false
@@ -675,20 +700,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun enterNativePip(vw: Int = videoWidth, vh: Int = videoHeight, rotDeg: Int = videoRotationDeg) {
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        recordDiagnosticEvent("pip:enter-request", "video=${vw}x$vh,rotation=$rotDeg,${diagnosticLifecycleDetail()}")
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            recordDiagnosticEvent("pip:unsupported", diagnosticLifecycleDetail())
+            return
+        }
         if (customView != null) {
             exitHtmlFullscreen()
         }
-        webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(true);", null)
+        webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(true);") { result ->
+            recordDiagnosticEvent("pip:web-mode-enter-result", "result=${result?.take(200)},${diagnosticLifecycleDetail()}")
+        }
         runCatching {
-            enterPictureInPictureMode(buildPipParams(vw, vh, rotDeg))
-        }.onFailure {
+            val entered = enterPictureInPictureMode(buildPipParams(vw, vh, rotDeg))
+            recordDiagnosticEvent("pip:enter-result", "entered=$entered,${diagnosticLifecycleDetail()}")
+        }.onFailure { error ->
+            recordDiagnosticEvent("pip:enter-error", "${error.javaClass.simpleName}:${error.message},${diagnosticLifecycleDetail()}")
             webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(false);", null)
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        recordDiagnosticEvent("activity:user-leave-hint", "suppressAutoPip=$suppressAutoPipOnce,${diagnosticLifecycleDetail()}")
         if (suppressAutoPipOnce) {
             suppressAutoPipOnce = false
             return
@@ -699,7 +733,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        recordDiagnosticEvent("activity:pause")
+        recordDiagnosticEvent("activity:pause", diagnosticLifecycleDetail())
         isActivityResumed = false
         syncKeepScreenOn()
         pushWebBackgroundState(true)
@@ -707,6 +741,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        recordDiagnosticEvent("activity:stop", diagnosticLifecycleDetail())
         isActivityResumed = false
         syncKeepScreenOn()
         pushWebBackgroundState(true)
@@ -719,7 +754,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
-        recordDiagnosticEvent("activity:resume")
+        recordDiagnosticEvent("activity:resume-start", diagnosticLifecycleDetail())
         super.onResume()
         isActivityResumed = true
         restoreSleepBrightnessIfNeeded()
@@ -728,7 +763,26 @@ class MainActivity : AppCompatActivity() {
         if (!isInPictureInPictureMode) {
             pushWebBackgroundState(false)
         }
+        val shouldResyncAfterPipExit = resyncPlayerAfterPipExit && !isInPictureInPictureMode
+        if (shouldResyncAfterPipExit) resyncPlayerAfterPipExit = false
         syncKeepScreenOn()
+        recordDiagnosticEvent("activity:resume-complete", diagnosticLifecycleDetail())
+        if (shouldResyncAfterPipExit) {
+            webView.postDelayed({
+                if (isFinishing || isDestroyed || isInPictureInPictureMode) return@postDelayed
+                recordDiagnosticEvent("pip:resync-request", diagnosticLifecycleDetail())
+                webView.evaluateJavascript(
+                    "window.__yrResyncPlayerAfterPipExit && window.__yrResyncPlayerAfterPipExit();"
+                ) { result ->
+                    recordDiagnosticEvent("pip:resync-result", "result=${result?.take(120)},${diagnosticLifecycleDetail()}")
+                }
+            }, 180L)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        recordDiagnosticEvent("activity:window-focus", "hasFocus=$hasFocus,${diagnosticLifecycleDetail()}")
     }
 
     private fun performHardReload() {
@@ -816,14 +870,25 @@ class MainActivity : AppCompatActivity() {
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration
     ) {
+        recordDiagnosticEvent(
+            "activity:pip-mode-changed",
+            "callbackPip=$isInPictureInPictureMode,configOrientation=${newConfig.orientation}," +
+                "configSize=${newConfig.screenWidthDp}x${newConfig.screenHeightDp},${diagnosticLifecycleDetail()}"
+        )
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        resyncPlayerAfterPipExit = !isInPictureInPictureMode
         pushWebBackgroundState(isInPictureInPictureMode)
         syncKeepScreenOn()
         ViewCompat.requestApplyInsets(rootContainer)
         webView.evaluateJavascript(
             "window.__yrSetPipMode && window.__yrSetPipMode($isInPictureInPictureMode);",
-            null
-        )
+        ) { result ->
+            recordDiagnosticEvent(
+                "pip:web-mode-callback",
+                "callbackPip=$isInPictureInPictureMode,result=${result?.take(200)},${diagnosticLifecycleDetail()}"
+            )
+        }
+        recordDiagnosticEvent("activity:pip-mode-applied", "callbackPip=$isInPictureInPictureMode,${diagnosticLifecycleDetail()}")
     }
 
     private fun syncNativeAdblockFlagFromPrefs() {

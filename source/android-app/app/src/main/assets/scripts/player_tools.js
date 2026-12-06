@@ -1867,6 +1867,34 @@
     };
 
     window.__yrSetPipMode = (enabled) => {
+      const capturePipState = (stage) => {
+        const { video, player } = getPlayerElements();
+        const controls = document.getElementById('player-control-overlay') || document.querySelector('#movie_player .ytp-chrome-bottom');
+        const controlsStyle = controls ? getComputedStyle(controls) : null;
+        const controlsRect = controls?.getBoundingClientRect();
+        const videoRect = video?.getBoundingClientRect();
+        const buffered = video?.buffered;
+        const bufferedEnd = buffered?.length ? buffered.end(buffered.length - 1) : 0;
+        window.__yrRecordDiagnosticEvent?.('pip:web-mode', {
+          stage, enabled: Boolean(enabled),
+          pageVisibility: document.visibilityState, pageFocused: document.hasFocus(),
+          htmlClass: String(document.documentElement.className || '').slice(0, 180),
+          playerClass: String(player?.className || '').slice(0, 120),
+          video: video ? {
+            time: Number.isFinite(video.currentTime) ? Math.round(video.currentTime * 10) / 10 : null,
+            paused: video.paused, readyState: video.readyState, networkState: video.networkState,
+            bufferedAhead: Math.max(0, Math.round((bufferedEnd - video.currentTime) * 10) / 10),
+            rect: videoRect ? [Math.round(videoRect.left), Math.round(videoRect.top), Math.round(videoRect.width), Math.round(videoRect.height)] : null,
+          } : null,
+          controls: controls ? {
+            id: controls.id || '', className: String(controls.className || '').slice(0, 100),
+            display: controlsStyle?.display || '', visibility: controlsStyle?.visibility || '',
+            opacity: controlsStyle?.opacity || '', pointerEvents: controlsStyle?.pointerEvents || '',
+            rect: controlsRect ? [Math.round(controlsRect.left), Math.round(controlsRect.top), Math.round(controlsRect.width), Math.round(controlsRect.height)] : null,
+          } : null,
+        });
+      };
+      capturePipState('before');
       ensurePipStyle();
       isPipMode = Boolean(enabled);
       document.documentElement.classList.toggle('__yr-pip-mode', isPipMode);
@@ -1877,6 +1905,73 @@
         }
       }
       applyVideoAndContainerRotation();
+      capturePipState('after');
+      setTimeout(() => capturePipState('settled'), 250);
+      return true;
+    };
+
+    window.__yrResyncPlayerAfterPipExit = () => {
+      if (isPipMode || !isWatchOrShortsPage()) return 'skipped';
+      const { video } = getPlayerElements();
+      const mp = document.getElementById('movie_player');
+      if (!video) return 'no-video';
+
+      const wasPlaying = Boolean(!video.paused && !video.ended);
+      const t = Number(video.currentTime) || 0;
+      const mpStateBefore = typeof mp?.getPlayerState === 'function' ? mp.getPlayerState() : null;
+      window.__yrRecordDiagnosticEvent?.('pip:resync-start', {
+        wasPlaying,
+        t: Math.round(t * 10) / 10,
+        mpStateBefore,
+      });
+
+      applyVideoAndContainerRotation();
+      window.dispatchEvent(new Event('resize'));
+
+      if (wasPlaying) {
+        if (video.readyState >= 1 && mp && typeof mp.seekTo === 'function') {
+          const targetSec = t > 0.25 ? Math.max(0, t - 0.05) : t + 0.05;
+          try {
+            mp.seekTo(targetSec, true);
+          } catch (_) {}
+        }
+        try {
+          if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+        } catch (_) {}
+
+        setTimeout(() => {
+          if (isPipMode || video.paused || video.ended) return;
+          const st = typeof mp?.getPlayerState === 'function' ? mp.getPlayerState() : null;
+          if (st !== 1) {
+            const curT = Number(video.currentTime) || 0;
+            if (video.readyState >= 1 && mp && typeof mp.seekTo === 'function') {
+              const targetSec = curT > 0.25 ? Math.max(0, curT - 0.05) : curT + 0.05;
+              try {
+                mp.seekTo(targetSec, true);
+              } catch (_) {}
+            }
+            try {
+              if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+            } catch (_) {}
+            try {
+              video.dispatchEvent(new Event('playing'));
+            } catch (_) {}
+            window.dispatchEvent(new Event('resize'));
+          }
+          window.__yrRecordDiagnosticEvent?.('pip:resync-settled', {
+            mpStateAfter: typeof mp?.getPlayerState === 'function' ? mp.getPlayerState() : null,
+            paused: video.paused,
+            time: Math.round((video.currentTime || 0) * 10) / 10,
+          });
+        }, 350);
+      } else {
+        window.__yrAllowPauseUntil = Date.now() + 1500;
+        try {
+          if (mp && typeof mp.pauseVideo === 'function') mp.pauseVideo();
+        } catch (_) {}
+      }
+
+      return 'ok';
     };
 
     window.__yrOnFullscreenChanged = (fs, landscape) => {

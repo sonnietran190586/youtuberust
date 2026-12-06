@@ -60,8 +60,14 @@
     let pickerIndex = 0;
     const diagnosticErrors = [];
     const diagnosticEvents = [];
+    let lastMediaProgressDiagnosticAt = 0;
     const recordDiagnosticEvent = (type, detail = {}) => {
-      diagnosticEvents.push({ at: Date.now(), type, ...detail });
+      const at = Date.now();
+      if (type === 'media:progress') {
+        if (at - lastMediaProgressDiagnosticAt < 15000) return;
+        lastMediaProgressDiagnosticAt = at;
+      }
+      diagnosticEvents.push({ at, type, ...detail });
       if (diagnosticEvents.length > 400) diagnosticEvents.shift();
     };
     window.__yrRecordDiagnosticEvent = recordDiagnosticEvent;
@@ -97,9 +103,35 @@
       ['play','playing','pause','waiting','stalled','suspend','emptied','abort','error','loadstart','loadedmetadata','canplay','canplaythrough','seeking','seeked','ratechange','ended','progress'].forEach((type) => video.addEventListener(type, () => capture(type)));
       capture('attached');
     };
+    const describeDiagnosticElement = (element) => {
+      if (!(element instanceof Element)) return 'none';
+      const tag = element.tagName.toLowerCase();
+      const id = element.id ? `#${element.id}` : '';
+      const classes = Array.from(element.classList || []).slice(0, 3).join('.');
+      const label = element.getAttribute('aria-label') || element.getAttribute('data-tooltip-title') || '';
+      return `${tag}${id}${classes ? `.${classes}` : ''}${label ? `[label=${label.slice(0, 60)}]` : ''}`;
+    };
+    const capturePlayerDiagnosticState = () => {
+      const video = document.querySelector('video.html5-main-video,video');
+      const player = document.getElementById('movie_player');
+      const buffered = video?.buffered;
+      const bufferedEnd = buffered?.length ? buffered.end(buffered.length - 1) : 0;
+      let playerState = null;
+      try {
+        if (typeof player?.getPlayerState === 'function') playerState = player.getPlayerState();
+      } catch (_) {}
+      return {
+        playerState,
+        video: video ? {
+          time: Number.isFinite(video.currentTime) ? Math.round(video.currentTime * 10) / 10 : null,
+          paused: video.paused, readyState: video.readyState, networkState: video.networkState,
+          bufferedAhead: Math.max(0, Math.round((bufferedEnd - video.currentTime) * 10) / 10),
+        } : null,
+      };
+    };
     document.addEventListener('click', (event) => {
-      const target = event.target instanceof Element ? event.target.closest('#movie_player,video,button') : null;
-      if (target) recordDiagnosticEvent('player:tap', { target: `${target.tagName.toLowerCase()}${target.id ? `#${target.id}` : ''}.${Array.from(target.classList || []).slice(0, 3).join('.')}` });
+      const target = event.target instanceof Element ? event.target.closest('#movie_player,video,button,[role="button"]') : null;
+      if (target) recordDiagnosticEvent('player:tap', { target: describeDiagnosticElement(target), ...capturePlayerDiagnosticState() });
     }, true);
     const recordPlayerInput = (event) => {
       const target = event.target instanceof Element ? event.target : null;
@@ -113,14 +145,21 @@
       if (!insidePlayer) return;
       const overlay = document.getElementById('player-control-overlay');
       const overlayStyle = overlay ? getComputedStyle(overlay) : null;
+      const hitTarget = point && Number.isFinite(point.clientX) && Number.isFinite(point.clientY)
+        ? document.elementFromPoint(point.clientX, point.clientY) : target;
+      const hitButton = hitTarget instanceof Element ? hitTarget.closest('button,[role="button"]') : null;
       recordDiagnosticEvent(`player:input:${event.type}`, {
-        target: target ? `${target.tagName.toLowerCase()}${target.id ? `#${target.id}` : ''}.${Array.from(target.classList || []).slice(0, 3).join('.')}` : 'non-element',
+        target: describeDiagnosticElement(target),
+        hitTarget: describeDiagnosticElement(hitTarget),
+        hitButton: describeDiagnosticElement(hitButton),
         x: Math.round(((point?.clientX || 0) / Math.max(1, innerWidth)) * 100),
         y: Math.round(((point?.clientY || 0) / Math.max(1, innerHeight)) * 100),
         overlayClasses: String(overlay?.className || '').slice(0, 120),
         overlayDisplay: overlayStyle?.display || 'missing',
         overlayVisibility: overlayStyle?.visibility || 'missing',
         overlayOpacity: overlayStyle?.opacity || 'missing',
+        overlayPointerEvents: overlayStyle?.pointerEvents || 'missing',
+        ...capturePlayerDiagnosticState(),
       });
     };
     ['pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach((type) => {
@@ -128,7 +167,39 @@
     });
     window.addEventListener('online', () => recordDiagnosticEvent('network:online'));
     window.addEventListener('offline', () => recordDiagnosticEvent('network:offline'));
-    document.addEventListener('visibilitychange', () => recordDiagnosticEvent('page:visibility', { state: document.visibilityState }));
+    const capturePagePlayerState = (reason, detail = {}) => {
+      const video = document.querySelector('video.html5-main-video,video');
+      const controls = document.getElementById('player-control-overlay') || document.querySelector('#movie_player .ytp-chrome-bottom');
+      const controlStyle = controls ? getComputedStyle(controls) : null;
+      const controlRect = controls?.getBoundingClientRect();
+      const videoRect = video?.getBoundingClientRect();
+      const buffered = video?.buffered;
+      const bufferedEnd = buffered?.length ? buffered.end(buffered.length - 1) : 0;
+      recordDiagnosticEvent(`page:${reason}`, {
+        visibility: document.visibilityState,
+        focused: document.hasFocus(),
+        pipClass: document.documentElement.classList.contains('__yr-pip-mode'),
+        video: video ? {
+          time: Number.isFinite(video.currentTime) ? Math.round(video.currentTime * 10) / 10 : null,
+          duration: Number.isFinite(video.duration) ? Math.round(video.duration) : null,
+          paused: video.paused, ended: video.ended, readyState: video.readyState,
+          networkState: video.networkState, bufferedAhead: Math.max(0, Math.round((bufferedEnd - video.currentTime) * 10) / 10),
+          rect: videoRect ? [Math.round(videoRect.left), Math.round(videoRect.top), Math.round(videoRect.width), Math.round(videoRect.height)] : null,
+        } : null,
+        controls: controls ? {
+          id: controls.id || '', className: String(controls.className || '').slice(0, 100),
+          display: controlStyle?.display || '', visibility: controlStyle?.visibility || '',
+          opacity: controlStyle?.opacity || '', pointerEvents: controlStyle?.pointerEvents || '',
+          rect: controlRect ? [Math.round(controlRect.left), Math.round(controlRect.top), Math.round(controlRect.width), Math.round(controlRect.height)] : null,
+        } : null,
+        ...detail,
+      });
+    };
+    document.addEventListener('visibilitychange', () => capturePagePlayerState('visibility'));
+    window.addEventListener('focus', () => capturePagePlayerState('focus'));
+    window.addEventListener('blur', () => capturePagePlayerState('blur'));
+    window.addEventListener('pageshow', (event) => capturePagePlayerState('pageshow', { persisted: Boolean(event.persisted) }));
+    window.addEventListener('pagehide', (event) => capturePagePlayerState('pagehide', { persisted: Boolean(event.persisted) }));
     document.addEventListener('fullscreenchange', () => recordDiagnosticEvent('player:fullscreen', { active: Boolean(document.fullscreenElement) }));
     try {
       if (window.PerformanceObserver) {
@@ -404,6 +475,12 @@
       const s = document.createElement('style');
       s.id = '__yr_ui_css';
       s.textContent = `
+        ytm-mobile-topbar-renderer.shorts-topbar .mobile-topbar-header-content {
+          right: 88px !important;
+        }
+        body.page-shorts .reel-player-overlay-top-bar {
+          right: 40px !important;
+        }
         #__yr_bottom_bar {
           position: fixed;
           left: 50%;
@@ -984,21 +1061,44 @@
     }, true);
 
     const syncTopbarInfoButton = () => {
+      ensureUiStyles();
       const topbar = document.querySelector('ytm-mobile-topbar-renderer, #masthead');
       if (!topbar || !document.body) return;
-      const search = topbar.querySelector('ytm-searchbox, ytm-searchbox-renderer, button[aria-label*="search" i], button[aria-label*="tìm kiếm" i], [role="button"][aria-label*="search" i], #search-icon');
-      const anchor = search?.closest('button, a, [role="button"]') || search;
-      let host = anchor?.parentElement || null;
-      while (host && host !== topbar) {
-        const display = getComputedStyle(host).display;
-        const rect = host.getBoundingClientRect();
-        if ((display === 'flex' || display === 'inline-flex') && rect.height > 24 && rect.height < 100) break;
-        host = host.parentElement;
+      const isVisible = (el) => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden';
+      };
+      const searchCandidates = topbar.querySelectorAll(
+        'button[aria-label*="search" i], button[aria-label*="tìm" i], [role="button"][aria-label*="search" i], button.topbar-button-search-button, ytm-searchbox, ytm-searchbox-renderer, #search-icon'
+      );
+      let search = null;
+      for (const candidate of searchCandidates) {
+        if (isVisible(candidate)) {
+          search = candidate;
+          break;
+        }
       }
-      if (!host || host === topbar) {
-        host = topbar.querySelector('.mobile-topbar-header-content-actions, .mobile-topbar-header-content, #end');
+      const header = topbar.querySelector('header.mobile-topbar-header');
+      const content = topbar.querySelector('.mobile-topbar-header-content-actions, .mobile-topbar-header-content, #end');
+      let host = header || null;
+      if (!host) {
+        const anchor = search?.closest('button, a, [role="button"]') || search;
+        let p = anchor?.parentElement || null;
+        while (p && p !== topbar) {
+          const display = getComputedStyle(p).display;
+          const rect = p.getBoundingClientRect();
+          if ((display === 'flex' || display === 'inline-flex') && rect.height > 24 && rect.height < 100) {
+            host = p;
+            break;
+          }
+          p = p.parentElement;
+        }
+        if (!host) host = content;
       }
       if (!host) return;
+
       let btn = document.getElementById('__yr_info_button');
       if (!btn) {
         btn = document.createElement('button');
@@ -1006,27 +1106,43 @@
         btn.type = 'button';
         btn.setAttribute('aria-label', tr('Công cụ YoutubeRust','YoutubeRust tools'));
         const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        icon.setAttribute('viewBox','0 0 24 24');
-        icon.setAttribute('width','24');
-        icon.setAttribute('height','24');
-        icon.setAttribute('fill','none');
-        icon.setAttribute('stroke','currentColor');
-        icon.setAttribute('stroke-width','2');
-        const iconPaths = [
-          'M4 16C4 14.8954 4.89543 14 6 14H9C10.1046 14 11 14.8954 11 16V19C11 20.1046 10.1046 21 9 21H6C4.89543 21 4 20.1046 4 19V16Z',
-          'M17.4106 14.1789C17.4474 14.1052 17.5526 14.1052 17.5894 14.1789L20.9276 20.8553C20.9609 20.9218 20.9125 21 20.8382 21H14.1618C14.0875 21 14.0391 20.9218 14.0724 20.8553L17.4106 14.1789Z',
-          'M4 6.5C4 4.567 5.567 3 7.5 3C9.433 3 11 4.567 11 6.5C11 8.433 9.433 10 7.5 10C5.567 10 4 8.433 4 6.5Z',
-        ];
-        for (const d of iconPaths) {
-          const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-          p.setAttribute('d',d);
-          icon.appendChild(p);
-        }
-        icon.style.cssText = 'display:block;width:24px;height:24px;flex:0 0 24px;color:currentColor;pointer-events:none;';
+        icon.setAttribute('viewBox', '0 0 1024 1024');
+        icon.setAttribute('width', '22');
+        icon.setAttribute('height', '22');
+        icon.setAttribute('fill', 'currentColor');
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute(
+          'd',
+          'M347.1872 81.92h-122.88A127.1296 127.1296 0 0 0 97.28 208.7424v122.88a127.1296 127.1296 0 0 0 126.976 126.976h122.88a127.1296 127.1296 0 0 0 126.976-126.976v-122.88A127.1296 127.1296 0 0 0 347.1872 81.92z m65.536 249.7024a65.6384 65.6384 0 0 1-65.536 65.536h-122.88A65.5872 65.5872 0 0 1 158.72 331.4688v-122.88A65.5872 65.5872 0 0 1 224.4096 143.36h122.88a65.6384 65.6384 0 0 1 65.536 65.536zM347.1872 565.5552h-122.88A127.1296 127.1296 0 0 0 97.28 692.5312v122.88A127.1296 127.1296 0 0 0 224.4096 942.08h122.88a127.1296 127.1296 0 0 0 126.976-126.976v-122.88a127.1296 127.1296 0 0 0-127.0784-126.6688z m65.536 249.7024A65.6384 65.6384 0 0 1 347.1872 880.64h-122.88A65.5872 65.5872 0 0 1 158.72 815.2576v-122.88a65.5872 65.5872 0 0 1 65.536-65.536h122.88a65.6384 65.6384 0 0 1 65.536 65.536zM820.0704 81.92h-122.88a127.1296 127.1296 0 0 0-126.976 126.976v122.88a127.1296 127.1296 0 0 0 126.976 126.976h122.88A127.1296 127.1296 0 0 0 947.2 331.4688v-122.88A127.1296 127.1296 0 0 0 820.0704 81.92zM885.76 331.4688a65.5872 65.5872 0 0 1-65.536 65.536h-122.88a65.6384 65.6384 0 0 1-65.536-65.536v-122.88A65.6384 65.6384 0 0 1 697.2928 143.36h122.88A65.5872 65.5872 0 0 1 885.76 208.7424zM916.48 565.5552a30.72 30.72 0 0 0-30.72 30.72V911.36a30.72 30.72 0 0 0 61.44 0v-315.0848a30.72 30.72 0 0 0-30.72-30.72zM601.0368 565.5552a30.72 30.72 0 0 0-30.72 30.72v62.4128a30.72 30.72 0 0 0 61.44 0v-62.4128a30.72 30.72 0 0 0-30.72-30.72zM601.0368 723.1488a30.72 30.72 0 0 0-30.72 30.72V911.36a30.72 30.72 0 0 0 61.44 0v-157.4912a30.72 30.72 0 0 0-30.72-30.72zM758.6816 565.5552a30.72 30.72 0 0 0-30.72 30.72v188.6208a30.72 30.72 0 0 0 61.44 0v-188.6208a30.72 30.72 0 0 0-30.72-30.72zM758.6816 839.68a30.72 30.72 0 0 0-30.72 30.72v40.96a30.72 30.72 0 1 0 61.44 0v-40.96a30.72 30.72 0 0 0-30.72-30.72z'
+        );
+        icon.appendChild(path);
+        icon.style.cssText = 'display:block;width:22px;height:22px;flex:0 0 22px;color:currentColor;pointer-events:none;';
         btn.appendChild(icon);
         btn.style.cssText = 'box-sizing:border-box;flex:0 0 40px;width:40px;min-width:40px;height:40px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;color:#fff;font:700 19px/1 Roboto,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;position:relative;z-index:2147483640;';
       }
       if (btn.parentElement !== host || btn !== host.lastElementChild) host.appendChild(btn);
+
+      if (isFullscreenOrPipNow()) {
+        btn.style.display = 'none';
+        return;
+      }
+      btn.style.display = 'inline-flex';
+
+      // On Shorts, .mobile-topbar-header-content and .reel-player-overlay-top-bar are shifted left by 40px via CSS
+      // so #__yr_info_button sits outermost at the far top-right edge matching Watch.
+      const contentPos = content ? getComputedStyle(content).position : '';
+      const isShortsLayout =
+        location.pathname.startsWith('/shorts') ||
+        topbar.classList.contains('shorts-topbar') ||
+        contentPos === 'absolute' ||
+        contentPos === 'fixed';
+      if (isShortsLayout) {
+        btn.style.marginLeft = 'auto';
+        btn.style.marginRight = '0';
+      } else {
+        btn.style.marginLeft = '0';
+        btn.style.marginRight = '0';
+      }
     };
 
     // --- Touch Element Picker with Ancestor Range Slider ---

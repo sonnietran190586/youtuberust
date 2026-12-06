@@ -1,25 +1,18 @@
-# Completed Work — YoutubeRustAndroid v0.2.16
+# Active Task — In-Place Player Resync on PiP Return & Shorts Tools Icon
 
-- **Status:** Complete; app is temporarily stable on the user's Vivo V2511.
-- **Final-for-now build:** `output/2026-12-05_v0.2.16_seek-restore/YoutubeRustAndroid-v0.2.16-debug.apk` (versionCode 18).
+- **Status:** **Done (user-confirmed fixed)** on **YoutubeRustAndroid v0.2.21** (`versionCode` 23).
+- **Latest Verified APK:** `output/2026-12-06_v0.2.21_pip-return-reload/YoutubeRustAndroid-v0.2.21-debug.apk` (`SHA256`: `8E3ADC3374047EB7DB52EA54B96FCA96BF6EF0794DA701C4074C9AA5F71164EC`).
 - **Handoff:** [docs/HANDOFF.md](../HANDOFF.md)
-- **Release note:** [v0.2.16 RELEASE_NOTE.md](../../output/2026-12-05_v0.2.16_seek-restore/RELEASE_NOTE.md)
 
-## Completed scope
+## 1. PiP Return Control Freeze — Root Cause & Final Fix
 
-- YoutubeRust tools menu in the YouTube top bar: block element, local diagnostics report, reload page, and app settings. The existing YouTube Settings customization bar remains.
-- Requested tool icon and outside-tap dismissal for the menu.
-- New fullscreen UI video inset reduced to 1.5% per side; landscape fullscreen controls grouped with consistent circular backgrounds; portrait layout remains below the video.
-- Removed the pull-to-refresh touch layer so YouTube popups can receive swipes; reload remains available in the tools menu.
-- Playback state (position, rate, rotation) persists in Rust app-private storage independently of WebView cache and is saved before navigation/reload.
-- Fixed late YouTube seek overwriting the restored position. The diagnostic report showed saved position near 5800s while URL `t=1279s` was applied after restore. Restore retries after metadata/seek events and suppresses state writes while correction is pending.
+- **Root Cause:** During PiP entry/playback, `background_play.js` blocks YouTube's internal `video.pause()`, keeping `<video>` playing (`video.paused === false`) while YouTube's internal `#movie_player.getPlayerState()` drops to `2` (PAUSED). Returning from PiP restored `#player-control-overlay` in that desynced state. Double-tapping to seek +10s fixed it because `seekTo` forces `seeking -> seeked -> playing` and resyncs `#movie_player` back to `1` (PLAYING).
+- **Solution (`v0.2.21` final):** Replaced the full-page `webView.reload()` workaround with in-place resync:
+  - `MainActivity.kt` (`resyncPlayerAfterPipExit` flag on `onPictureInPictureModeChanged(false)`, dispatched `180ms` into `onResume()`).
+  - `player_tools.js` (`window.__yrResyncPlayerAfterPipExit()`): forces `applyVideoAndContainerRotation()` + `resize`, performs an imperceptible `±0.05s` micro-seek through `mp.seekTo()` + `mp.playVideo()` while playing, and runs a `350ms` settle check if `mp.getPlayerState() !== 1`.
+- **Verification:** `scripts/verify.ps1 -Build` passed (`VERIFY_ALL_PASSED`), live CDP confirmed `window.__yrNoReloadToken === 'alive'` (zero page reload) and `mp.getPlayerState() === 1` after PiP→app return, and the user confirmed on Vivo V2511 that the freeze is resolved.
 
-## Verification
+## 2. Top-Right Tools Icon (`#__yr_info_button`) — Completed
 
-- `scripts/verify.ps1 -Build` passed for v0.2.16; APK SHA256: `B686D61A40F436997BE6EEF0E0D1CBE6B44AA1B99E92C4E1FDB93F7643F41616`.
-- Installed on Vivo V2511. The player returned to the saved position after reload; the user confirmed it no longer jumps back to the older URL position.
-- Temporary captures, old APK versions, and build caches have been removed; `output/` retains only the v0.2.16 APK and its release note.
-
-## Remaining watch-out
-
-- Intermittent Play/Pause control stalls were observed to recover without a source change. The root cause is still unconfirmed; the local report flow now records DOM, media events, UI inputs, JavaScript errors, long tasks, and native lifecycle/navigation events to help diagnose a future occurrence.
+- Replaced SVG with the user's `1024×1024` vector path (`22×22px`, `fill="currentColor"`, built with `createElementNS`).
+- Fixed Shorts top-right placement in `app_ui.js` (`ensureUiStyles()` + `syncTopbarInfoButton()`): shifts Shorts' Search (`right: 88px !important`) and Shorts' `⋮` (`right: 40px !important`) so `#__yr_info_button` sits outermost on the far top-right (`[Search] [⋮] [Tools]`), matching Watch and Home identically.

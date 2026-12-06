@@ -12,6 +12,6 @@
 # GitNexus-generated local skill files
 .claude/
 
-# Versioned APKs and test captures stay in the workspace; the final APK is
-# selectively included in the v0.2.16 release commit.
+# Versioned APKs and test captures stay in the workspace; only the current
+# diagnostic/release APK is selectively committed with its release note.
 output/

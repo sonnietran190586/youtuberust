@@ -1,0 +1,30 @@
+{
+  "brand": "YoutubeRust",
+  "tagline": "Fast, ad-free YouTube client for Android",
+  "brief": "Isometric 30° R + Play monogram nested inside the iconic rounded YouTube screen silhouette, pairing Obsidian dark (#18181B) with Rust Orange (#F25C22).",
+  "adjectives": ["sharp", "native", "fast", "minimal"],
+  "industry": "developer-tools",
+  "nav": ["Features", "Android APK", "GitHub"],
+  "brand_color": "#F25C22",
+  "tile_color": "#FFFFFF",
+  "greyscale": false,
+  "final": true,
+  "round": 2,
+  "concepts": [
+    {
+      "name": "YoutubeRust — Obsidian & Rust Orange",
+      "symbol": "youtuberust-symbol.svg",
+      "symbol_on_tile": "youtuberust-symbol.svg",
+      "symbol_on_dark": "youtuberust-symbol-on-dark.svg",
+      "lockup_on_dark": "youtuberust-symbol-on-dark.svg",
+      "avatar": "youtuberust-app-icon.svg",
+      "idea": "An isometric 30° stylized R whose lower-left leg flips into a Play triangle, framed inside the classic YouTube screen in Obsidian and Rust Orange.",
+      "rationale": [
+        "100% locked to a 30° isometric construction grid (90° / +30° / -30°) with uniform stroke weight and generous inner counter.",
+        "Flipped equilateral bottom-left triangle forms both the vertical left spine of R and a hidden Play arrowhead.",
+        "High-contrast Obsidian (#18181B) + Rust Orange (#F25C22) palette reads cleanly at 16px, on Android adaptive icons, and across light/dark themes."
+      ]
+    }
+  ],
+  "recommendation": "Final approved production identity for YoutubeRustAndroid."
+}

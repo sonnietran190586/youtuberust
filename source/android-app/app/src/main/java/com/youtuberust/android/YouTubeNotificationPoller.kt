@@ -224,7 +224,7 @@ object YouTubeNotificationPoller {
                     item.title to summary
                 }
                 val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(displayTitle)
                     .setContentText(displayBody)
                     .setGroup("com.youtuberust.android.YOUTUBE_NOTIFICATIONS")

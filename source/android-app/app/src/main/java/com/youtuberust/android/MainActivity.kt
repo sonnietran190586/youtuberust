@@ -148,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "webView=uninitialized"
         }
-        return "pip=$isInPictureInPictureMode,effPip=${isEffectivelyInPipMode()},resumed=$isActivityResumed,videoPlaying=$isVideoPlaying," +
+        return "pip=$isInPictureInPictureMode,effPip=${isEffectivelyInPipMode()},multiWin=$isInMultiWindowMode,resumed=$isActivityResumed,videoPlaying=$isVideoPlaying," +
             "webOverlay=$isWebOverlayOpen,fullscreen=${customView != null}," +
             "windowFocus=${window.decorView.hasWindowFocus()},$webViewState"
     }
@@ -806,20 +806,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun isEffectivelyInPipMode(): Boolean {
         if (!isInPictureInPictureMode) return false
-        val curW = when {
-            ::rootContainer.isInitialized && rootContainer.width > 0 -> rootContainer.width
-            else -> window.decorView.width
-        }
-        val curH = when {
-            ::rootContainer.isInitialized && rootContainer.height > 0 -> rootContainer.height
-            else -> window.decorView.height
-        }
-        val (dispW, dispH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.maximumWindowMetrics.bounds
-            bounds.width() to bounds.height()
+        if (isInMultiWindowMode || !isActivityResumed) return true
+        val (curW, curH, dispW, dispH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val cur = windowManager.currentWindowMetrics.bounds
+            val max = windowManager.maximumWindowMetrics.bounds
+            intArrayOf(cur.width(), cur.height(), max.width(), max.height())
         } else {
+            val cfg = resources.configuration
             val dm = resources.displayMetrics
-            dm.widthPixels to dm.heightPixels
+            val curWpx = (cfg.screenWidthDp * dm.density).toInt()
+            val curHpx = (cfg.screenHeightDp * dm.density).toInt()
+            intArrayOf(curWpx, curHpx, dm.widthPixels, dm.heightPixels)
         }
         if (curW > 0 && curH > 0 && dispW > 0 && dispH > 0) {
             if (curW >= (dispW * 0.85f).toInt() && curH >= (dispH * 0.85f).toInt()) {
@@ -843,7 +840,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun reconcilePipState(source: String) {
         val effectivePip = isEffectivelyInPipMode()
-        if (lastAppliedWebPipMode && !effectivePip) {
+        if (lastAppliedWebPipMode && !effectivePip && isActivityResumed && !isInMultiWindowMode) {
             recordDiagnosticEvent(
                 "pip:reconcile-exit",
                 "source=$source,rawPip=$isInPictureInPictureMode,${diagnosticLifecycleDetail()}"

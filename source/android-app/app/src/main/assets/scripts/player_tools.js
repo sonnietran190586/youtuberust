@@ -1774,12 +1774,12 @@
       }
       const maxDim = Math.max(window.innerWidth || 0, window.innerHeight || 0);
       const minDim = Math.min(window.innerWidth || 0, window.innerHeight || 0);
-      if (maxDim >= 640 && minDim >= 340) {
+      if (maxDim >= 640 && minDim >= 340 && document.hasFocus()) {
         if (!pipFullscreenMismatchSince) {
           pipFullscreenMismatchSince = Date.now();
           return;
         }
-        if (Date.now() - pipFullscreenMismatchSince >= 700) {
+        if (Date.now() - pipFullscreenMismatchSince >= 1800) {
           pipFullscreenMismatchSince = 0;
           window.__yrBgOrPipActive = false;
           if (typeof window.__yrSetPipMode === 'function') window.__yrSetPipMode(false);

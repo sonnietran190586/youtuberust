@@ -77,9 +77,16 @@
     };
 
     window.__yrSetBackgroundState = (bg) => {
-      window.__yrBgOrPipActive = Boolean(bg);
-      if (bg && typeof window.__yrCancelPauseBgTimer === 'function') {
+      const next = Boolean(bg);
+      const changed = window.__yrBgOrPipActive !== next;
+      window.__yrBgOrPipActive = next;
+      if (next && typeof window.__yrCancelPauseBgTimer === 'function') {
         window.__yrCancelPauseBgTimer();
+      }
+      if (changed) {
+        try {
+          window.dispatchEvent(new CustomEvent('yr-bg-state-changed', { detail: { bg: next } }));
+        } catch (_) {}
       }
     };
 

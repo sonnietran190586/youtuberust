@@ -18,9 +18,11 @@ import android.content.pm.verify.domain.DomainVerificationManager
 import android.content.pm.verify.domain.DomainVerificationUserState
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
@@ -31,6 +33,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -38,12 +42,16 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
@@ -72,6 +80,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var fullscreenContainer: FullscreenGestureFrameLayout
+    private lateinit var errorOverlay: LinearLayout
+    private lateinit var errorDetailText: TextView
     private lateinit var webView: BackgroundWebView
 
     private var customView: View? = null
@@ -115,6 +125,15 @@ class MainActivity : AppCompatActivity() {
     private var resyncPlayerAfterPipExit: Boolean = false
     @Volatile
     private var lastAppliedWebPipMode: Boolean = false
+    @Volatile
+    private var pipEntryGraceUntilElapsedMs: Long = 0L
+    private var lastPipResyncScheduledElapsedMs: Long = 0L
+    @Volatile
+    private var lastFailedMainFrameUrl: String? = null
+    @Volatile
+    private var mainFrameErrorOnCurrentLoad: Boolean = false
+    private var lastAutoReconnectElapsedMs: Long = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
     private var isWebOverlayOpen: Boolean = false
     private var playbackServiceStarted: Boolean = false
@@ -369,8 +388,17 @@ class MainActivity : AppCompatActivity() {
             false
         }
         rootContainer.addView(webView)
+        errorOverlay = buildErrorOverlay()
+        rootContainer.addView(errorOverlay)
         rootContainer.addView(fullscreenContainer)
         setContentView(rootContainer)
+        registerNetworkRecoveryCallback()
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                lastCosmeticKey = ""
+                injectRustCosmeticCss(webView, webView.url ?: currentPageUrl)
+            }
+        }, 2500L)
 
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.isAppearanceLightStatusBars = false
@@ -522,6 +550,9 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val req = request ?: return null
+                if (req.isForMainFrame) {
+                    return null
+                }
                 val url = req.url?.toString() ?: return null
                 if (!url.startsWith("https://") && !url.startsWith("http://")) {
                     return null
@@ -558,6 +589,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 recordDiagnosticEvent("webview:navigation-start", runCatching { Uri.parse(url.orEmpty()).path.orEmpty() }.getOrDefault(""))
+                mainFrameErrorOnCurrentLoad = false
+                lastCosmeticKey = ""
                 isWebOverlayOpen = false
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
@@ -569,16 +602,40 @@ class MainActivity : AppCompatActivity() {
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
                 }
-                if (!url.isNullOrBlank() && !RustBridge.nativeIsGoogleAuthUrl(url) && url.contains("youtube.com")) {
+                if (!url.isNullOrBlank() && !RustBridge.nativeIsGoogleAuthUrl(url) && isYouTubeHostUrl(url)) {
                     view?.evaluateJavascript(scriptBackgroundPlay, null)
                 }
                 injectRustCosmeticCss(view, url)
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame != true) return
+                val desc = error?.description?.toString().orEmpty()
+                if (desc.contains("ERR_ABORTED", ignoreCase = true)) return
+                mainFrameErrorOnCurrentLoad = true
+                val rawUrl = request.url?.toString()
+                val targetUrl = rawUrl?.takeIf { isYouTubeHostUrl(it) } ?: YOUTUBE_MOBILE_URL
+                lastFailedMainFrameUrl = targetUrl
+                recordDiagnosticEvent("webview:mainframe-error", "$desc:${targetUrl.take(80)}")
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        showErrorOverlay(desc)
+                    }
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 recordDiagnosticEvent("webview:navigation-finished", runCatching { Uri.parse(url.orEmpty()).path.orEmpty() }.getOrDefault(""))
-                if (!url.isNullOrBlank()) {
+                if (!url.isNullOrBlank() && !url.startsWith("chrome-error://")) {
                     currentPageUrl = url
+                    if (!mainFrameErrorOnCurrentLoad) {
+                        lastFailedMainFrameUrl = null
+                        hideErrorOverlay()
+                    }
                 }
                 injectAllScripts(view, url)
                 thermalLogger.onStateUpdated("activity_change")
@@ -657,9 +714,14 @@ class MainActivity : AppCompatActivity() {
         val wv = view ?: return
         val u = url ?: return
         if (RustBridge.nativeIsGoogleAuthUrl(u)) return
-        if (!u.contains("youtube.com")) return
+        if (!isYouTubeHostUrl(u)) return
 
         wv.evaluateJavascript(scriptBackgroundPlay, null)
+        val isBg = !isActivityResumed || isEffectivelyInPipMode()
+        wv.evaluateJavascript(
+            "window.__yrSetBackgroundState && window.__yrSetBackgroundState($isBg);",
+            null
+        )
         wv.evaluateJavascript(scriptAdblockCleaner, null)
         injectRustCosmeticCss(wv, u)
         wv.evaluateJavascript(scriptSponsorBlock, null)
@@ -691,7 +753,10 @@ class MainActivity : AppCompatActivity() {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
-        return host == "youtube.com" || host.endsWith(".youtube.com")
+        return host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host == "youtube-nocookie.com" ||
+            host.endsWith(".youtube-nocookie.com")
     }
 
     private fun isTrustedYouTubeOrigin(): Boolean {
@@ -699,12 +764,23 @@ class MainActivity : AppCompatActivity() {
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
         if (host == "accounts.youtube.com" || host == "consent.youtube.com") return false
-        return host == "youtube.com" || host.endsWith(".youtube.com")
+        return host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host == "youtube-nocookie.com" ||
+            host.endsWith(".youtube-nocookie.com")
     }
 
     private fun isFastAllowCdnRequest(url: String): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
+        val path = uri.path ?: ""
+        if ((host == "m.youtube.com" || host == "www.youtube.com") &&
+            (path.startsWith("/s/_/ytmweb/") ||
+                path.startsWith("/s/player/") ||
+                path.startsWith("/static/"))
+        ) {
+            return true
+        }
         if (host == "i.ytimg.com" ||
             host == "yt3.ggpht.com" ||
             host == "yt3.googleusercontent.com" ||
@@ -714,7 +790,6 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         if (host.endsWith(".googlevideo.com") || host == "googlevideo.com") {
-            val path = uri.path ?: ""
             if (path.contains("/videoplayback") &&
                 !url.contains("&oad=", ignoreCase = true) &&
                 !url.contains("&ctier=l", ignoreCase = true)
@@ -728,8 +803,7 @@ class MainActivity : AppCompatActivity() {
     private fun injectRustCosmeticCss(view: WebView?, url: String?) {
         val wv = view ?: return
         val u = url ?: return
-        if (RustBridge.nativeIsGoogleAuthUrl(u)) return
-        val isYt = isYouTubeHostUrl(u)
+        if (RustBridge.nativeIsGoogleAuthUrl(u) || !isYouTubeHostUrl(u)) return
         val uriKey = runCatching {
             val parsed = Uri.parse(u)
             "${parsed.host.orEmpty()}${parsed.path.orEmpty()}"
@@ -739,20 +813,14 @@ class MainActivity : AppCompatActivity() {
 
         ioExecutor.execute {
             val css = RustBridge.nativeGetCosmeticCss(u)
-            val script = if (isYt) RustBridge.nativeGetCosmeticScript(u) else ""
-            if (css.isEmpty() && script.isEmpty()) return@execute
+            if (css.isEmpty()) return@execute
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (css.isNotEmpty()) {
-                    val quoted = JSONObject.quote(css)
-                    wv.evaluateJavascript(
-                        "window.__yrApplyRustCosmeticCss && window.__yrApplyRustCosmeticCss($quoted);",
-                        null
-                    )
-                }
-                if (script.isNotEmpty()) {
-                    wv.evaluateJavascript(script, null)
-                }
+                val quoted = JSONObject.quote(css)
+                wv.evaluateJavascript(
+                    "window.__yrApplyRustCosmeticCss && window.__yrApplyRustCosmeticCss($quoted);",
+                    null
+                )
             }
         }
     }
@@ -806,7 +874,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun isEffectivelyInPipMode(): Boolean {
         if (!isInPictureInPictureMode) return false
-        if (isInMultiWindowMode || !isActivityResumed) return true
+        if (SystemClock.elapsedRealtime() < pipEntryGraceUntilElapsedMs) return true
+        if (!isActivityResumed) return true
         val (curW, curH, dispW, dispH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val cur = windowManager.currentWindowMetrics.bounds
             val max = windowManager.maximumWindowMetrics.bounds
@@ -827,6 +896,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun schedulePipExitResync() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPipResyncScheduledElapsedMs < 500L) return
+        lastPipResyncScheduledElapsedMs = now
         webView.postDelayed({
             if (isFinishing || isDestroyed || isEffectivelyInPipMode()) return@postDelayed
             recordDiagnosticEvent("pip:resync-request", diagnosticLifecycleDetail())
@@ -840,7 +912,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun reconcilePipState(source: String) {
         val effectivePip = isEffectivelyInPipMode()
-        if (lastAppliedWebPipMode && !effectivePip && isActivityResumed && !isInMultiWindowMode) {
+        if (lastAppliedWebPipMode && !effectivePip && isActivityResumed) {
             recordDiagnosticEvent(
                 "pip:reconcile-exit",
                 "source=$source,rawPip=$isInPictureInPictureMode,${diagnosticLifecycleDetail()}"
@@ -867,6 +939,7 @@ class MainActivity : AppCompatActivity() {
         if (customView != null) {
             exitHtmlFullscreen()
         }
+        pipEntryGraceUntilElapsedMs = SystemClock.elapsedRealtime() + 1500L
         lastAppliedWebPipMode = true
         webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(true);") { result ->
             recordDiagnosticEvent("pip:web-mode-enter-result", "result=${result?.take(200)},${diagnosticLifecycleDetail()}")
@@ -875,6 +948,7 @@ class MainActivity : AppCompatActivity() {
             val entered = enterPictureInPictureMode(buildPipParams(vw, vh, rotDeg))
             recordDiagnosticEvent("pip:enter-result", "entered=$entered,${diagnosticLifecycleDetail()}")
         }.onFailure { error ->
+            pipEntryGraceUntilElapsedMs = 0L
             lastAppliedWebPipMode = false
             recordDiagnosticEvent("pip:enter-error", "${error.javaClass.simpleName}:${error.message},${diagnosticLifecycleDetail()}")
             webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(false);", null)
@@ -964,11 +1038,112 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun performHardReload() {
-        val target = webView.url?.takeIf { it.isNotBlank() } ?: currentPageUrl
+        lastCosmeticKey = ""
+        hideErrorOverlay()
+        val target = webView.url?.takeIf { isYouTubeHostUrl(it) } ?: lastFailedMainFrameUrl ?: currentPageUrl
         recordDiagnosticEvent("webview:hard-reload", Uri.parse(target).path.orEmpty())
         Toast.makeText(this, AppLang.t(this, "Đang tải lại trang…", "Reloading page…"), Toast.LENGTH_SHORT).show()
         webView.clearCache(true)
         webView.loadUrl(target, mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache"))
+    }
+
+    private fun buildErrorOverlay(): LinearLayout {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0F0F0F"))
+            val padH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 28f, resources.displayMetrics).toInt()
+            setPadding(padH, padH, padH, padH)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isClickable = true
+            isFocusable = true
+        }
+        val title = TextView(this).apply {
+            text = AppLang.t(this@MainActivity, "Không thể tải YouTube", "Unable to load YouTube")
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+        }
+        errorDetailText = TextView(this).apply {
+            setTextColor(Color.parseColor("#AAAAAA"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            val topMargin = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, resources.displayMetrics).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, topMargin, 0, topMargin * 2) }
+        }
+        val retryBtn = Button(this).apply {
+            text = AppLang.t(this@MainActivity, "Tải lại", "Retry")
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FF2D20"))
+                cornerRadius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 22f, resources.displayMetrics)
+            }
+            val ph = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 28f, resources.displayMetrics).toInt()
+            val pv = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10f, resources.displayMetrics).toInt()
+            setPadding(ph, pv, ph, pv)
+            setOnClickListener { retryFailedNavigation() }
+        }
+        container.addView(title)
+        container.addView(errorDetailText)
+        container.addView(retryBtn)
+        return container
+    }
+
+    private fun showErrorOverlay(detail: String) {
+        if (!::errorOverlay.isInitialized) return
+        val hint = detail.ifBlank { AppLang.t(this, "Kết nối mạng bị gián đoạn", "Network connection interrupted") }
+        errorDetailText.text = AppLang.t(
+            this,
+            "Lỗi kết nối ($hint). Kiểm tra mạng rồi bấm Tải lại.",
+            "Connection error ($hint). Check your network and tap Retry."
+        )
+        errorOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hideErrorOverlay() {
+        if (::errorOverlay.isInitialized && errorOverlay.visibility != View.GONE) {
+            errorOverlay.visibility = View.GONE
+        }
+    }
+
+    private fun retryFailedNavigation() {
+        val target = lastFailedMainFrameUrl?.takeIf { isYouTubeHostUrl(it) }
+            ?: currentPageUrl.takeIf { isYouTubeHostUrl(it) }
+            ?: YOUTUBE_MOBILE_URL
+        lastCosmeticKey = ""
+        mainFrameErrorOnCurrentLoad = false
+        hideErrorOverlay()
+        if (::webView.isInitialized) {
+            webView.loadUrl(target)
+        }
+    }
+
+    private fun registerNetworkRecoveryCallback() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+                if (lastFailedMainFrameUrl == null) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastAutoReconnectElapsedMs < 3000L) return
+                lastAutoReconnectElapsedMs = now
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed && isActivityResumed && lastFailedMainFrameUrl != null) {
+                        retryFailedNavigation()
+                    }
+                }
+            }
+        }
+        networkCallback = cb
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
     }
 
     private fun syncKeepScreenOn() {
@@ -1054,6 +1229,9 @@ class MainActivity : AppCompatActivity() {
                 "configSize=${newConfig.screenWidthDp}x${newConfig.screenHeightDp},${diagnosticLifecycleDetail()}"
         )
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!isInPictureInPictureMode) {
+            pipEntryGraceUntilElapsedMs = 0L
+        }
         lastAppliedWebPipMode = isInPictureInPictureMode
         resyncPlayerAfterPipExit = !isInPictureInPictureMode
         pushWebBackgroundState(isInPictureInPictureMode)
@@ -1127,6 +1305,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(sleepTimerRunnable)
+        networkCallback?.let { cb ->
+            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
         runCatching { unregisterReceiver(pipReceiver) }
         runCatching { unregisterReceiver(screenReceiver) }
         PlaybackService.onSetPlayingCallback = null
@@ -1148,6 +1330,8 @@ class MainActivity : AppCompatActivity() {
         fun setAdblockEnabled(enabled: Boolean) {
             if (!isTrustedYouTubeOrigin()) return
             RustBridge.nativeSetAdblockEnabled(enabled)
+            lastCosmeticKey = ""
+            runOnUiThread { injectRustCosmeticCss(webView, currentPageUrl) }
         }
 
         @JavascriptInterface
@@ -1156,24 +1340,39 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setFilterListEnabled(listId: String, enabled: Boolean): String {
             if (!isTrustedYouTubeOrigin()) return "error:untrusted_origin"
-            return RustBridge.nativeSetListEnabled(listId, enabled)
+            val res = RustBridge.nativeSetListEnabled(listId, enabled)
+            lastCosmeticKey = ""
+            runOnUiThread { injectRustCosmeticCss(webView, currentPageUrl) }
+            return res
         }
 
         @JavascriptInterface
-        fun addCustomFilterList(url: String, label: String): String =
-            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeAddCustomFilterList(url, label)
+        fun addCustomFilterList(url: String, label: String): String {
+            if (!isTrustedYouTubeOrigin()) return "error:untrusted_origin"
+            val res = RustBridge.nativeAddCustomFilterList(url, label)
+            lastCosmeticKey = ""
+            runOnUiThread { injectRustCosmeticCss(webView, currentPageUrl) }
+            return res
+        }
 
         @JavascriptInterface
-        fun removeCustomFilterList(listId: String): String =
-            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeRemoveCustomFilterList(listId)
+        fun removeCustomFilterList(listId: String): String {
+            if (!isTrustedYouTubeOrigin()) return "error:untrusted_origin"
+            val res = RustBridge.nativeRemoveCustomFilterList(listId)
+            lastCosmeticKey = ""
+            runOnUiThread { injectRustCosmeticCss(webView, currentPageUrl) }
+            return res
+        }
 
         @JavascriptInterface
         fun updateFiltersNowAsync() {
             if (!isTrustedYouTubeOrigin()) return
             ioExecutor.execute {
                 val resultJson = RustBridge.nativeUpdateFiltersNow()
+                lastCosmeticKey = ""
                 val quoted = JSONObject.quote(resultJson)
                 runOnUiThread {
+                    injectRustCosmeticCss(webView, currentPageUrl)
                     webView.evaluateJavascript(
                         "window.__yrOnFiltersUpdated && window.__yrOnFiltersUpdated($quoted);",
                         null
@@ -1218,6 +1417,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun reloadPage() {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 saveVideoStateThen { performHardReload() }
             }
@@ -1229,6 +1429,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun enterPip(vw: Int, vh: Int, rotDeg: Int) {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 enterNativePip(vw, vh, rotDeg)
             }
@@ -1236,6 +1437,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setLandscapeFullscreen(landscape: Boolean) {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 if (customView == null) return@runOnUiThread
                 isLandscapeFullscreen = landscape

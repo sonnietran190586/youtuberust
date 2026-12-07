@@ -1794,18 +1794,6 @@
       healStuckPipModeIfFullscreen();
       ensurePipStyle();
       ensureVideoEffectsSvg();
-      if (window.__yrBgOrPipActive && !isPipMode) {
-        bindVideoEvents();
-        saveVideoStateIfDue();
-        tickAutomationTimers();
-        reportPlaybackState();
-        return;
-      }
-      if (window.__yrVideoEffect) {
-        window.__yrApplyVideoEffect(window.__yrVideoEffect);
-      }
-      syncOpenAppButtonVisibility();
-      syncYouTubeApiContext();
       const vid = getVideoId();
       if (vid !== currentVideoId) {
         saveVideoStateIfDue(true);
@@ -1824,6 +1812,18 @@
           rotationDeg = 0;
         }
       }
+      if (window.__yrBgOrPipActive && !isPipMode) {
+        bindVideoEvents();
+        saveVideoStateIfDue();
+        tickAutomationTimers();
+        reportPlaybackState();
+        return;
+      }
+      if (window.__yrVideoEffect) {
+        window.__yrApplyVideoEffect(window.__yrVideoEffect);
+      }
+      syncOpenAppButtonVisibility();
+      syncYouTubeApiContext();
       bindVideoEvents();
       restoreVideoState();
       saveVideoStateIfDue();
@@ -2270,6 +2270,9 @@
     window.addEventListener('pointerdown', bumpControlsActivity, true);
     window.addEventListener('yt-navigate-finish', syncPlayer);
     window.addEventListener('popstate', syncPlayer);
+    window.addEventListener('yr-bg-state-changed', (ev) => {
+      if (!ev?.detail?.bg) syncPlayer();
+    });
     window.addEventListener('resize', () => {
       healStuckPipModeIfFullscreen();
       applyVideoAndContainerRotation();

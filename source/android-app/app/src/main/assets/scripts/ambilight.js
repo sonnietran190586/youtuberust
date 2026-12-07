@@ -51,7 +51,7 @@
     // Runs on a 1000ms timer (NEVER inside rAF) and frees canvas to 1x1 once locked -> zero 4K stutter!
     // =========================================================================
     const BAR_DIM = 256;
-    const BAR_SCAN_WINDOW_MS = 10_000;
+    const BAR_SCAN_TICKS = 10;
     const BAR_MIN_PCT = 2.0;
     const BAR_MAX_PCT = 38.0;
     const BAR_MIN_CERTAINTY = 0.65;
@@ -60,7 +60,7 @@
     let barCtx = null;
     let barVideoId = null;
     let barLocked = false;
-    let barScanStartMs = 0;
+    let barActiveTicks = 0;
     let barHistH = [];
     let barHistV = [];
 
@@ -269,7 +269,7 @@
     const resetBarScan = (vid) => {
       barVideoId = vid;
       barLocked = false;
-      barScanStartMs = 0;
+      barActiveTicks = 0;
       barHistH = [];
       barHistV = [];
       publishBarState(0, 0, false);
@@ -292,10 +292,7 @@
       const video = document.querySelector('#movie_player video, video.html5-main-video');
       if (!video || video.paused || video.ended || video.readyState < 2 || video.videoWidth <= 0) return;
 
-      const now = Date.now();
-      if (barScanStartMs === 0) {
-        barScanStartMs = now;
-      }
+      barActiveTicks++;
 
       try {
         const ctx = ensureBarCtx();
@@ -323,8 +320,7 @@
         }
       } catch (_) {}
 
-      const elapsed = now - barScanStartMs;
-      const done = elapsed >= BAR_SCAN_WINDOW_MS;
+      const done = barActiveTicks >= BAR_SCAN_TICKS && (barHistH.length >= 3 || barHistV.length >= 3);
 
       let bestH = pickModeCluster(barHistH, done ? 0.45 : 0.6);
       let bestV = pickModeCluster(barHistV, done ? 0.45 : 0.6);
@@ -962,6 +958,19 @@
         alCanvas = document.createElement('canvas');
         alCanvas.id = '__yr_al_canvas';
         alCanvas.style.display = 'block';
+        alCanvas.addEventListener('webglcontextlost', (e) => {
+          e.preventDefault();
+          gl = null;
+          uBlend = null;
+          uProject = null;
+          uBlur = null;
+          uOut = null;
+        });
+        alCanvas.addEventListener('webglcontextrestored', () => {
+          glFailed = false;
+          firstFrame = true;
+          scheduleAlFrame();
+        });
       }
 
       const host = document.fullscreenElement || document.getElementById('player-container-id') || document.body;
@@ -1147,6 +1156,9 @@
     };
     window.addEventListener('yt-navigate-finish', onNavOrMediaWake);
     window.addEventListener('popstate', onNavOrMediaWake);
+    window.addEventListener('yr-bg-state-changed', (ev) => {
+      if (!ev?.detail?.bg) onNavOrMediaWake();
+    });
     document.addEventListener(
       'play',
       (e) => {

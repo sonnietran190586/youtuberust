@@ -167,7 +167,6 @@
       } catch (_) {}
     };
     hookGlobalData('ytInitialPlayerResponse');
-    hookGlobalData('ytInitialData');
 
     const origParse = JSON.parse;
     JSON.parse = function (...args) {
@@ -179,95 +178,15 @@
           'adSlots' in parsed ||
           'playerResponse' in parsed ||
           'videoDetails' in parsed ||
-          'streamingData' in parsed
+          'streamingData' in parsed ||
+          'onResponseReceivedActions' in parsed ||
+          'contents' in parsed
         ) {
           pruneYouTubeAds(parsed);
         }
       }
       return parsed;
     };
-
-    const YT_AD_ENDPOINTS = [
-      '/youtubei/v1/player',
-      '/youtubei/v1/next',
-      '/youtubei/v1/browse',
-      '/youtubei/v1/reel/reel_item_watch',
-      '/youtubei/v1/search',
-    ];
-    const isTargetYtEndpoint = (urlStr) =>
-      typeof urlStr === 'string' && YT_AD_ENDPOINTS.some((p) => urlStr.includes(p));
-
-    const origFetch = window.fetch;
-    window.fetch = async function (input) {
-      const urlStr = typeof input === 'string' ? input : input?.url || '';
-      const resp = await origFetch.apply(this, arguments);
-      if (!window.__yrAdblockEnabled || !isTargetYtEndpoint(urlStr)) return resp;
-      try {
-        const cloned = resp.clone();
-        const ct = cloned.headers.get('content-type') || '';
-        if (!ct.includes('json')) return resp;
-        const data = await cloned.json();
-        pruneYouTubeAds(data);
-        const headers = new Headers(resp.headers);
-        headers.delete('content-length');
-        return new Response(JSON.stringify(data), {
-          status: resp.status,
-          statusText: resp.statusText,
-          headers,
-        });
-      } catch (_) {
-        return resp;
-      }
-    };
-
-    const origXhrOpen = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function (_method, url) {
-      this.__yrUrl = typeof url === 'string' ? url : String(url || '');
-      return origXhrOpen.apply(this, arguments);
-    };
-    const respTextDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
-    const respDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
-    if (respTextDesc && respTextDesc.get) {
-      Object.defineProperty(XMLHttpRequest.prototype, 'responseText', {
-        configurable: true,
-        get() {
-          const raw = respTextDesc.get.call(this);
-          if (
-            !window.__yrAdblockEnabled ||
-            !isTargetYtEndpoint(this.__yrUrl) ||
-            typeof raw !== 'string' ||
-            !raw.startsWith('{')
-          ) {
-            return raw;
-          }
-          try {
-            return JSON.stringify(pruneYouTubeAds(origParse(raw)));
-          } catch (_) {
-            return raw;
-          }
-        },
-      });
-    }
-    if (respDesc && respDesc.get) {
-      Object.defineProperty(XMLHttpRequest.prototype, 'response', {
-        configurable: true,
-        get() {
-          const raw = respDesc.get.call(this);
-          if (!window.__yrAdblockEnabled || !isTargetYtEndpoint(this.__yrUrl)) return raw;
-          if (typeof raw === 'string' && raw.startsWith('{')) {
-            try {
-              return JSON.stringify(pruneYouTubeAds(origParse(raw)));
-            } catch (_) {
-              return raw;
-            }
-          }
-          if (raw && typeof raw === 'object') {
-            return pruneYouTubeAds(raw);
-          }
-          return raw;
-        },
-      });
-    }
 
     const STYLE_ID = '__youtuberust_cosmetic_css';
     const RUST_STYLE_ID = '__youtuberust_uassets_css';
@@ -299,8 +218,6 @@
         feed-ad-metadata-view-model, ad-avatar-lockup-view-model,
         ad-slot-renderer, ytm-statement-banner-renderer,
         ytm-rich-item-renderer:has(ad-slot-renderer),
-        ytm-rich-section-renderer:has(ad-slot-renderer),
-        ytm-item-section-renderer:has(ad-slot-renderer),
         ytm-video-with-context-renderer:has(ad-slot-renderer),
         .ytp-ad-module, .ytp-ad-overlay-container,
         .ytp-ad-text-overlay, ytd-merch-shelf-renderer {

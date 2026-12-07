@@ -114,6 +114,8 @@ class MainActivity : AppCompatActivity() {
     private var lastCosmeticKey: String = ""
     private var resyncPlayerAfterPipExit: Boolean = false
     @Volatile
+    private var lastAppliedWebPipMode: Boolean = false
+    @Volatile
     private var isWebOverlayOpen: Boolean = false
     private var playbackServiceStarted: Boolean = false
     private var lastServiceSyncElapsedMs: Long = 0L
@@ -146,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "webView=uninitialized"
         }
-        return "pip=$isInPictureInPictureMode,resumed=$isActivityResumed,videoPlaying=$isVideoPlaying," +
+        return "pip=$isInPictureInPictureMode,effPip=${isEffectivelyInPipMode()},resumed=$isActivityResumed,videoPlaying=$isVideoPlaying," +
             "webOverlay=$isWebOverlayOpen,fullscreen=${customView != null}," +
             "windowFocus=${window.decorView.hasWindowFocus()},$webViewState"
     }
@@ -167,7 +169,7 @@ class MainActivity : AppCompatActivity() {
             when (intent?.action) {
                 ACTION_PIP_PLAY -> {
                     isVideoPlaying = true
-                    if (isInPictureInPictureMode) {
+                    if (isEffectivelyInPipMode()) {
                         runCatching {
                             setPictureInPictureParams(buildPipParams(videoWidth, videoHeight, videoRotationDeg))
                         }
@@ -176,7 +178,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 ACTION_PIP_PAUSE -> {
                     isVideoPlaying = false
-                    if (isInPictureInPictureMode) {
+                    if (isEffectivelyInPipMode()) {
                         runCatching {
                             setPictureInPictureParams(buildPipParams(videoWidth, videoHeight, videoRotationDeg))
                         }
@@ -192,7 +194,7 @@ class MainActivity : AppCompatActivity() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> pushWebBackgroundState(true)
                 Intent.ACTION_SCREEN_ON -> {
-                    if (!isInPictureInPictureMode &&
+                    if (!isEffectivelyInPipMode() &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
                     ) {
                         pushWebBackgroundState(false)
@@ -380,7 +382,7 @@ class MainActivity : AppCompatActivity() {
             var top = 0
             var right = 0
             var bottom = 0
-            if (customView == null && !isInPictureInPictureMode) {
+            if (customView == null && !isEffectivelyInPipMode()) {
                 val bars = insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or
                         WindowInsetsCompat.Type.displayCutout() or
@@ -802,6 +804,63 @@ class MainActivity : AppCompatActivity() {
             .build()
     }
 
+    private fun isEffectivelyInPipMode(): Boolean {
+        if (!isInPictureInPictureMode) return false
+        val curW = when {
+            ::rootContainer.isInitialized && rootContainer.width > 0 -> rootContainer.width
+            else -> window.decorView.width
+        }
+        val curH = when {
+            ::rootContainer.isInitialized && rootContainer.height > 0 -> rootContainer.height
+            else -> window.decorView.height
+        }
+        val (dispW, dispH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val dm = resources.displayMetrics
+            dm.widthPixels to dm.heightPixels
+        }
+        if (curW > 0 && curH > 0 && dispW > 0 && dispH > 0) {
+            if (curW >= (dispW * 0.85f).toInt() && curH >= (dispH * 0.85f).toInt()) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun schedulePipExitResync() {
+        webView.postDelayed({
+            if (isFinishing || isDestroyed || isEffectivelyInPipMode()) return@postDelayed
+            recordDiagnosticEvent("pip:resync-request", diagnosticLifecycleDetail())
+            webView.evaluateJavascript(
+                "window.__yrResyncPlayerAfterPipExit && window.__yrResyncPlayerAfterPipExit();"
+            ) { result ->
+                recordDiagnosticEvent("pip:resync-result", "result=${result?.take(120)},${diagnosticLifecycleDetail()}")
+            }
+        }, 180L)
+    }
+
+    private fun reconcilePipState(source: String) {
+        val effectivePip = isEffectivelyInPipMode()
+        if (lastAppliedWebPipMode && !effectivePip) {
+            recordDiagnosticEvent(
+                "pip:reconcile-exit",
+                "source=$source,rawPip=$isInPictureInPictureMode,${diagnosticLifecycleDetail()}"
+            )
+            lastAppliedWebPipMode = false
+            resyncPlayerAfterPipExit = false
+            pushWebBackgroundState(false)
+            syncKeepScreenOn()
+            ViewCompat.requestApplyInsets(rootContainer)
+            webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(false);", null)
+            thermalLogger.onStateUpdated("activity_change")
+            schedulePipExitResync()
+        } else if (!lastAppliedWebPipMode && effectivePip) {
+            lastAppliedWebPipMode = true
+        }
+    }
+
     private fun enterNativePip(vw: Int = videoWidth, vh: Int = videoHeight, rotDeg: Int = videoRotationDeg) {
         recordDiagnosticEvent("pip:enter-request", "video=${vw}x$vh,rotation=$rotDeg,${diagnosticLifecycleDetail()}")
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
@@ -811,6 +870,7 @@ class MainActivity : AppCompatActivity() {
         if (customView != null) {
             exitHtmlFullscreen()
         }
+        lastAppliedWebPipMode = true
         webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(true);") { result ->
             recordDiagnosticEvent("pip:web-mode-enter-result", "result=${result?.take(200)},${diagnosticLifecycleDetail()}")
         }
@@ -818,6 +878,7 @@ class MainActivity : AppCompatActivity() {
             val entered = enterPictureInPictureMode(buildPipParams(vw, vh, rotDeg))
             recordDiagnosticEvent("pip:enter-result", "entered=$entered,${diagnosticLifecycleDetail()}")
         }.onFailure { error ->
+            lastAppliedWebPipMode = false
             recordDiagnosticEvent("pip:enter-error", "${error.javaClass.simpleName}:${error.message},${diagnosticLifecycleDetail()}")
             webView.evaluateJavascript("window.__yrSetPipMode && window.__yrSetPipMode(false);", null)
         }
@@ -830,7 +891,7 @@ class MainActivity : AppCompatActivity() {
             suppressAutoPipOnce = false
             return
         }
-        if (isVideoPlaying && !isInPictureInPictureMode) {
+        if (isVideoPlaying && !isEffectivelyInPipMode()) {
             enterNativePip()
         }
     }
@@ -867,30 +928,42 @@ class MainActivity : AppCompatActivity() {
         restoreSleepBrightnessIfNeeded()
         webView.onResume()
         webView.resumeTimers()
-        if (!isInPictureInPictureMode) {
+        val effectivePip = isEffectivelyInPipMode()
+        if (!effectivePip) {
             pushWebBackgroundState(false)
         }
-        val shouldResyncAfterPipExit = resyncPlayerAfterPipExit && !isInPictureInPictureMode
+        val shouldResyncAfterPipExit = resyncPlayerAfterPipExit && !effectivePip
         if (shouldResyncAfterPipExit) resyncPlayerAfterPipExit = false
         syncKeepScreenOn()
         thermalLogger.onStateUpdated("activity_change")
         recordDiagnosticEvent("activity:resume-complete", diagnosticLifecycleDetail())
+        reconcilePipState("resume")
+        rootContainer.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                reconcilePipState("resume-settled")
+            }
+        }, 180L)
         if (shouldResyncAfterPipExit) {
-            webView.postDelayed({
-                if (isFinishing || isDestroyed || isInPictureInPictureMode) return@postDelayed
-                recordDiagnosticEvent("pip:resync-request", diagnosticLifecycleDetail())
-                webView.evaluateJavascript(
-                    "window.__yrResyncPlayerAfterPipExit && window.__yrResyncPlayerAfterPipExit();"
-                ) { result ->
-                    recordDiagnosticEvent("pip:resync-result", "result=${result?.take(120)},${diagnosticLifecycleDetail()}")
-                }
-            }, 180L)
+            schedulePipExitResync()
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         recordDiagnosticEvent("activity:window-focus", "hasFocus=$hasFocus,${diagnosticLifecycleDetail()}")
+        if (hasFocus) {
+            reconcilePipState("window-focus")
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        reconcilePipState("config-changed")
+        rootContainer.post {
+            if (!isFinishing && !isDestroyed) {
+                reconcilePipState("config-layout")
+            }
+        }
     }
 
     private fun performHardReload() {
@@ -902,7 +975,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun syncKeepScreenOn() {
-        val shouldKeepOn = isVideoPlaying && isActivityResumed && !isInPictureInPictureMode
+        val shouldKeepOn = isVideoPlaying && isActivityResumed && !isEffectivelyInPipMode()
         if (shouldKeepOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -984,6 +1057,7 @@ class MainActivity : AppCompatActivity() {
                 "configSize=${newConfig.screenWidthDp}x${newConfig.screenHeightDp},${diagnosticLifecycleDetail()}"
         )
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        lastAppliedWebPipMode = isInPictureInPictureMode
         resyncPlayerAfterPipExit = !isInPictureInPictureMode
         pushWebBackgroundState(isInPictureInPictureMode)
         syncKeepScreenOn()
@@ -1016,7 +1090,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildThermalSnapshot(): ThermalTelemetryLogger.ActivitySnapshot {
-        val pip = isInPictureInPictureMode
+        val pip = isEffectivelyInPipMode()
         val fg = isActivityResumed && !pip
         val act = when {
             customView != null -> "fullscreen"
@@ -1444,7 +1518,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (pipChanged && isInPictureInPictureMode) {
+            if (pipChanged && isEffectivelyInPipMode()) {
                 runOnUiThread {
                     runCatching {
                         setPictureInPictureParams(buildPipParams(videoWidth, videoHeight, videoRotationDeg))

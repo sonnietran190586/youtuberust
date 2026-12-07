@@ -12,6 +12,7 @@
     let isFullscreen = false;
     let isLandscapeFs = false;
     let isPipMode = false;
+    let pipFullscreenMismatchSince = 0;
     let savedContainerStyles = null;
     let pauseStartAt = 0;
     let lastControlsInteractionAt = Date.now();
@@ -1765,7 +1766,32 @@
       } catch (_) {}
     }, true);
 
+    const healStuckPipModeIfFullscreen = () => {
+      const pipClassActive = document.documentElement.classList.contains('__yr-pip-mode');
+      if (!isPipMode && !pipClassActive) {
+        pipFullscreenMismatchSince = 0;
+        return;
+      }
+      const maxDim = Math.max(window.innerWidth || 0, window.innerHeight || 0);
+      const minDim = Math.min(window.innerWidth || 0, window.innerHeight || 0);
+      if (maxDim >= 640 && minDim >= 340) {
+        if (!pipFullscreenMismatchSince) {
+          pipFullscreenMismatchSince = Date.now();
+          return;
+        }
+        if (Date.now() - pipFullscreenMismatchSince >= 700) {
+          pipFullscreenMismatchSince = 0;
+          window.__yrBgOrPipActive = false;
+          if (typeof window.__yrSetPipMode === 'function') window.__yrSetPipMode(false);
+          if (typeof window.__yrResyncPlayerAfterPipExit === 'function') window.__yrResyncPlayerAfterPipExit();
+        }
+      } else {
+        pipFullscreenMismatchSince = 0;
+      }
+    };
+
     const syncPlayer = () => {
+      healStuckPipModeIfFullscreen();
       ensurePipStyle();
       ensureVideoEffectsSvg();
       if (window.__yrBgOrPipActive && !isPipMode) {
@@ -1874,6 +1900,7 @@
       };
       capturePipState('before');
       ensurePipStyle();
+      pipFullscreenMismatchSince = 0;
       isPipMode = Boolean(enabled);
       document.documentElement.classList.toggle('__yr-pip-mode', isPipMode);
       if (isPipMode) {
@@ -2243,7 +2270,10 @@
     window.addEventListener('pointerdown', bumpControlsActivity, true);
     window.addEventListener('yt-navigate-finish', syncPlayer);
     window.addEventListener('popstate', syncPlayer);
-    window.addEventListener('resize', applyVideoAndContainerRotation);
+    window.addEventListener('resize', () => {
+      healStuckPipModeIfFullscreen();
+      applyVideoAndContainerRotation();
+    });
     window.addEventListener('scroll', syncWatchChipsTop, { passive: true });
     setInterval(syncPlayer, 1000);
   } catch (e) {

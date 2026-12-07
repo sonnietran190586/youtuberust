@@ -1131,13 +1131,11 @@
 
       const csTop = getComputedStyle(topBar);
       const topVal = csTop.top && csTop.top !== 'auto' ? csTop.top : `${topBar.offsetTop}px`;
-      const rightInset = parseFloat(csTop.right);
-      let leftPx = Number.isFinite(rightInset) ? Math.max(4, Math.round(rightInset)) : 8;
-      const topPx = parseFloat(topVal) || 0;
+      let leftPx = 8;
       for (const sibling of host.children) {
         if (sibling === btn || sibling === topBar) continue;
         const sr = sibling.getBoundingClientRect();
-        if (sr.width > 0 && sr.height > 0 && sr.height < 80 && Math.abs(sr.top - topBar.getBoundingClientRect().top) < 28 && sr.left < 72) {
+        if (sr.width > 0 && sr.height > 0 && sr.height < 80 && Math.abs(sr.top - topBar.getBoundingClientRect().top) < 28 && sr.left < 56) {
           leftPx = Math.max(leftPx, Math.round(sr.right + 4));
         }
       }

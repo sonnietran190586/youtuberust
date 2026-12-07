@@ -14,6 +14,7 @@
       'filler',
       'music_offtopic',
       'exclusive_access',
+      'hook',
     ];
     const COLORS = {
       sponsor: '#00d400',
@@ -25,6 +26,7 @@
       filler: '#7300ff',
       music_offtopic: '#ff9900',
       exclusive_access: '#008a5c',
+      hook: '#395699',
     };
     const LABELS = {
       sponsor: 'Tài trợ',
@@ -36,6 +38,7 @@
       filler: 'Nói lan man',
       music_offtopic: 'Ngoài âm nhạc (MV)',
       exclusive_access: 'Độc quyền / Quà tặng',
+      hook: 'Hook / Câu dẫn',
     };
 
     if (typeof window.__yrSponsorBlockEnabled !== 'boolean') {
@@ -45,8 +48,12 @@
       window.__yrSponsorBlockCategories = ALL_CATEGORIES.slice();
     }
 
+    const MAX_CACHE_ENTRIES = 30;
+    const segmentCache = new Map();
+
     let currentVideoId = null;
     let currentSegments = [];
+    let currentAbortController = null;
     let lastSkippedKey = '';
     let lastSkipAt = 0;
 
@@ -117,7 +124,44 @@
       }
     };
 
+    const getSha256Prefix = async (videoId) => {
+      if (
+        typeof crypto === 'undefined' ||
+        !crypto.subtle ||
+        typeof crypto.subtle.digest !== 'function' ||
+        typeof TextEncoder === 'undefined'
+      ) {
+        return null;
+      }
+      try {
+        const bytes = new TextEncoder().encode(videoId);
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        const arr = new Uint8Array(digest);
+        let hex = '';
+        for (let i = 0; i < 2; i++) {
+          hex += arr[i].toString(16).padStart(2, '0');
+        }
+        return hex;
+      } catch (_) {
+        return null;
+      }
+    };
+
+    const setCachedSegments = (key, segments) => {
+      if (segmentCache.has(key)) segmentCache.delete(key);
+      segmentCache.set(key, segments);
+      while (segmentCache.size > MAX_CACHE_ENTRIES) {
+        const oldestKey = segmentCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        segmentCache.delete(oldestKey);
+      }
+    };
+
     const loadSegments = async (videoId) => {
+      if (currentAbortController) {
+        currentAbortController.abort();
+        currentAbortController = null;
+      }
       currentSegments = [];
       lastSkippedKey = '';
       clearMarkers();
@@ -126,19 +170,66 @@
         window.__yrSponsorBlockCategories.length > 0
         ? window.__yrSponsorBlockCategories
         : ALL_CATEGORIES;
+      const cacheKey = `${videoId}|${activeCats.slice().sort().join(',')}`;
+
+      if (segmentCache.has(cacheKey)) {
+        const cached = segmentCache.get(cacheKey) || [];
+        segmentCache.delete(cacheKey);
+        segmentCache.set(cacheKey, cached);
+        if (getVideoId() === videoId) {
+          currentSegments = cached;
+          renderMarkers();
+        }
+        return;
+      }
+
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      currentAbortController = controller;
 
       try {
         const cats = encodeURIComponent(JSON.stringify(activeCats));
-        const resp = await fetch(
-          `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=${cats}`
-        );
-        if (!resp.ok) return;
-        const data = await resp.json();
-        if (Array.isArray(data) && getVideoId() === videoId) {
-          currentSegments = data.filter((s) => s.actionType === 'skip' || !s.actionType);
+        const hashPrefix = await getSha256Prefix(videoId);
+        if (controller?.signal.aborted || getVideoId() !== videoId) return;
+
+        const useHashEndpoint = Boolean(hashPrefix);
+        const url = useHashEndpoint
+          ? `https://sponsor.ajay.app/api/skipSegments/${hashPrefix}?categories=${cats}`
+          : `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=${cats}`;
+
+        const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
+        if (controller?.signal.aborted || getVideoId() !== videoId) return;
+
+        if (resp.status === 404) {
+          setCachedSegments(cacheKey, []);
+          currentSegments = [];
           renderMarkers();
+          return;
         }
-      } catch (_) {}
+        if (!resp.ok) return;
+
+        const data = await resp.json();
+        if (controller?.signal.aborted || getVideoId() !== videoId) return;
+
+        let rawSegments = [];
+        if (useHashEndpoint) {
+          const matched = Array.isArray(data)
+            ? data.find((entry) => entry && entry.videoID === videoId)
+            : null;
+          rawSegments = Array.isArray(matched?.segments) ? matched.segments : [];
+        } else {
+          rawSegments = Array.isArray(data) ? data : [];
+        }
+
+        const skippable = rawSegments.filter((s) => s && (s.actionType === 'skip' || !s.actionType));
+        setCachedSegments(cacheKey, skippable);
+        currentSegments = skippable;
+        renderMarkers();
+      } catch (_) {
+      } finally {
+        if (currentAbortController === controller) {
+          currentAbortController = null;
+        }
+      }
     };
 
     const bindVideoListener = () => {

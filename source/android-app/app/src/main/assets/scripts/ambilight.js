@@ -336,14 +336,52 @@
       if (done) {
         barLocked = true;
         freeBarCanvas();
+        stopBarScanTimer();
         publishBarState(bestH, bestV, true);
       } else if (barHistH.length >= 2 || barHistV.length >= 2) {
         publishBarState(bestH, bestV, false);
       }
     };
 
-    // Lightweight 1000ms timer (completely off rAF) -> stops doing any work once barLocked === true!
-    setInterval(tickStrict10sBarScan, 1000);
+    let barScanTimer = null;
+    const stopBarScanTimer = () => {
+      if (barScanTimer !== null) {
+        clearInterval(barScanTimer);
+        barScanTimer = null;
+      }
+    };
+    const ensureBarScanTimer = () => {
+      if (!cfg.autoCropBlackBars || window.__yrBgOrPipActive) {
+        stopBarScanTimer();
+        return;
+      }
+      const vid = getVideoId();
+      if (!vid) {
+        if (barVideoId !== null || window.__yrBarState.fillActive) {
+          resetBarScan(null);
+          freeBarCanvas();
+        }
+        stopBarScanTimer();
+        return;
+      }
+      if (vid !== barVideoId) {
+        resetBarScan(vid);
+      }
+      if (barLocked) {
+        stopBarScanTimer();
+        return;
+      }
+      if (barScanTimer === null) {
+        barScanTimer = setInterval(() => {
+          if (window.__yrBgOrPipActive || !cfg.autoCropBlackBars) {
+            stopBarScanTimer();
+            return;
+          }
+          tickStrict10sBarScan();
+        }, 1000);
+      }
+    };
+    ensureBarScanTimer();
 
     // =========================================================================
     // Module B: Desktop-Faithful Fullscreen-Only Multi-Layer WebGL2 Ambilight
@@ -395,6 +433,10 @@
     let progProject = null;
     let progBlur = null;
     let progOut = null;
+    let uBlend = null;
+    let uProject = null;
+    let uBlur = null;
+    let uOut = null;
     let quadVao = null;
     let srcTex = null;
     let prevTex = null;
@@ -652,6 +694,39 @@
           return false;
         }
 
+        uBlend = {
+          uSrc: gl.getUniformLocation(progBlend, 'uSrc'),
+          uPrev: gl.getUniformLocation(progBlend, 'uPrev'),
+          uCropMin: gl.getUniformLocation(progBlend, 'uCropMin'),
+          uCropMax: gl.getUniformLocation(progBlend, 'uCropMax'),
+          uFadeAlpha: gl.getUniformLocation(progBlend, 'uFadeAlpha'),
+          uFlicker: gl.getUniformLocation(progBlend, 'uFlicker'),
+          uBrightness: gl.getUniformLocation(progBlend, 'uBrightness'),
+          uContrast: gl.getUniformLocation(progBlend, 'uContrast'),
+          uVibrance: gl.getUniformLocation(progBlend, 'uVibrance'),
+          uSaturation: gl.getUniformLocation(progBlend, 'uSaturation'),
+          uFirstFrame: gl.getUniformLocation(progBlend, 'uFirstFrame'),
+        };
+        uProject = {
+          uBlend: gl.getUniformLocation(progProject, 'uBlend'),
+          uVideoRect: gl.getUniformLocation(progProject, 'uVideoRect'),
+          uEdgeStep: gl.getUniformLocation(progProject, 'uEdgeStep'),
+        };
+        uBlur = {
+          uTex: gl.getUniformLocation(progBlur, 'uTex'),
+          uDir: gl.getUniformLocation(progBlur, 'uDir'),
+          uRadius: gl.getUniformLocation(progBlur, 'uRadius'),
+        };
+        uOut = {
+          uTex: gl.getUniformLocation(progOut, 'uTex'),
+          uVideoRect: gl.getUniformLocation(progOut, 'uVideoRect'),
+          uDirs: gl.getUniformLocation(progOut, 'uDirs'),
+          uSpreadUv: gl.getUniformLocation(progOut, 'uSpreadUv'),
+          uFadeStart: gl.getUniformLocation(progOut, 'uFadeStart'),
+          uFadeCurve: gl.getUniformLocation(progOut, 'uFadeCurve'),
+          uDebanding: gl.getUniformLocation(progOut, 'uDebanding'),
+        };
+
         quadVao = gl.createVertexArray();
         gl.bindVertexArray(quadVao);
         const vbo = gl.createBuffer();
@@ -719,6 +794,7 @@
         saveThumbImg.onload = () => {
           saveThumbLoaded = true;
           lastStaticKey = '';
+          scheduleAlFrame();
         };
         saveThumbImg.src = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
       }
@@ -741,26 +817,26 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, blendFbo);
       gl.viewport(0, 0, 192, 108);
       gl.useProgram(progBlend);
-      gl.uniform1i(gl.getUniformLocation(progBlend, 'uSrc'), 0);
+      gl.uniform1i(uBlend.uSrc, 0);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, prevTex);
-      gl.uniform1i(gl.getUniformLocation(progBlend, 'uPrev'), 1);
+      gl.uniform1i(uBlend.uPrev, 1);
 
       const hC = (window.__yrBarState?.hPct || 0) / 100;
       const vC = (window.__yrBarState?.vPct || 0) / 100;
-      gl.uniform2f(gl.getUniformLocation(progBlend, 'uCropMin'), vC, hC);
-      gl.uniform2f(gl.getUniformLocation(progBlend, 'uCropMax'), 1 - vC, 1 - hC);
+      gl.uniform2f(uBlend.uCropMin, vC, hC);
+      gl.uniform2f(uBlend.uCropMax, 1 - vC, 1 - hC);
 
       const fadeAlpha = cfg.alFrameBlending
         ? 1.0 - (Number(cfg.alFrameBlendingSmoothness) || 80) / 110
         : 1.0 - (Number(cfg.alFrameFading) || 0) / 110;
-      gl.uniform1f(gl.getUniformLocation(progBlend, 'uFadeAlpha'), Math.max(0.05, fadeAlpha));
-      gl.uniform1f(gl.getUniformLocation(progBlend, 'uFlicker'), (Number(cfg.alFlickerReduction) || 0) / 100);
-      gl.uniform1f(gl.getUniformLocation(progBlend, 'uBrightness'), (Number(cfg.alBrightness) || 100) / 100);
-      gl.uniform1f(gl.getUniformLocation(progBlend, 'uContrast'), (Number(cfg.alContrast) || 100) / 100);
-      gl.uniform1f(gl.getUniformLocation(progBlend, 'uVibrance'), (Number(cfg.alVibrance) || 100) / 100);
-      gl.uniform1f(gl.getUniformLocation(progBlend, 'uSaturation'), (Number(cfg.alSaturation) || 100) / 100);
-      gl.uniform1f(gl.getUniformLocation(progBlend, 'uFirstFrame'), firstFrame ? 1.0 : 0.0);
+      gl.uniform1f(uBlend.uFadeAlpha, Math.max(0.05, fadeAlpha));
+      gl.uniform1f(uBlend.uFlicker, (Number(cfg.alFlickerReduction) || 0) / 100);
+      gl.uniform1f(uBlend.uBrightness, (Number(cfg.alBrightness) || 100) / 100);
+      gl.uniform1f(uBlend.uContrast, (Number(cfg.alContrast) || 100) / 100);
+      gl.uniform1f(uBlend.uVibrance, (Number(cfg.alVibrance) || 100) / 100);
+      gl.uniform1f(uBlend.uSaturation, (Number(cfg.alSaturation) || 100) / 100);
+      gl.uniform1f(uBlend.uFirstFrame, firstFrame ? 1.0 : 0.0);
       drawQuad(progBlend);
       firstFrame = false;
 
@@ -773,15 +849,15 @@
       gl.useProgram(progProject);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, blendTex);
-      gl.uniform1i(gl.getUniformLocation(progProject, 'uBlend'), 0);
+      gl.uniform1i(uProject.uBlend, 0);
       gl.uniform4f(
-        gl.getUniformLocation(progProject, 'uVideoRect'),
+        uProject.uVideoRect,
         videoRectNorm.x0,
         videoRectNorm.y0,
         videoRectNorm.x1,
         videoRectNorm.y1
       );
-      gl.uniform1f(gl.getUniformLocation(progProject, 'uEdgeStep'), Math.max(0.04, (Number(cfg.alEdge) || 12) / 100));
+      gl.uniform1f(uProject.uEdgeStep, Math.max(0.04, (Number(cfg.alEdge) || 12) / 100));
       drawQuad(progProject);
 
       // Passes 2..4: 3 cascading H+V separable Gaussian blur passes BEFORE shadow
@@ -790,7 +866,7 @@
       let currentTex = projTex;
       if (blurBase > 0.04) {
         gl.useProgram(progBlur);
-        gl.uniform1i(gl.getUniformLocation(progBlur, 'uTex'), 0);
+        gl.uniform1i(uBlur.uTex, 0);
         const radii = [blurBase * 0.9, blurBase * 2.1, blurBase * 3.8];
         for (let pass = 0; pass < radii.length; pass++) {
           const r = radii[pass];
@@ -798,15 +874,15 @@
           gl.viewport(0, 0, blurA.w, blurA.h);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, currentTex);
-          gl.uniform2f(gl.getUniformLocation(progBlur, 'uDir'), 1.0 / blurA.w, 0.0);
-          gl.uniform1f(gl.getUniformLocation(progBlur, 'uRadius'), r);
+          gl.uniform2f(uBlur.uDir, 1.0 / blurA.w, 0.0);
+          gl.uniform1f(uBlur.uRadius, r);
           drawQuad(progBlur);
 
           gl.bindFramebuffer(gl.FRAMEBUFFER, blurB.fbo);
           gl.viewport(0, 0, blurB.w, blurB.h);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, blurA.tex);
-          gl.uniform2f(gl.getUniformLocation(progBlur, 'uDir'), 0.0, 1.0 / blurB.h);
+          gl.uniform2f(uBlur.uDir, 0.0, 1.0 / blurB.h);
           drawQuad(progBlur);
 
           currentTex = blurB.tex;
@@ -826,25 +902,25 @@
       gl.useProgram(progOut);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, currentTex);
-      gl.uniform1i(gl.getUniformLocation(progOut, 'uTex'), 0);
+      gl.uniform1i(uOut.uTex, 0);
       gl.uniform4f(
-        gl.getUniformLocation(progOut, 'uVideoRect'),
+        uOut.uVideoRect,
         videoRectNorm.x0,
         videoRectNorm.y0,
         videoRectNorm.x1,
         videoRectNorm.y1
       );
       gl.uniform4f(
-        gl.getUniformLocation(progOut, 'uDirs'),
+        uOut.uDirs,
         cfg.alDirTop ? 1.0 : 0.0,
         cfg.alDirRight ? 1.0 : 0.0,
         cfg.alDirBottom ? 1.0 : 0.0,
         cfg.alDirLeft ? 1.0 : 0.0
       );
-      gl.uniform2f(gl.getUniformLocation(progOut, 'uSpreadUv'), spreadUvx, spreadUvy);
-      gl.uniform1f(gl.getUniformLocation(progOut, 'uFadeStart'), (Number(cfg.alSpreadFadeStart) || 15) / 100);
-      gl.uniform1f(gl.getUniformLocation(progOut, 'uFadeCurve'), Math.max(1, Number(cfg.alSpreadFadeCurve) || 35));
-      gl.uniform1f(gl.getUniformLocation(progOut, 'uDebanding'), (Number(cfg.alDebanding) || 0) / 100);
+      gl.uniform2f(uOut.uSpreadUv, spreadUvx, spreadUvy);
+      gl.uniform1f(uOut.uFadeStart, (Number(cfg.alSpreadFadeStart) || 15) / 100);
+      gl.uniform1f(uOut.uFadeCurve, Math.max(1, Number(cfg.alSpreadFadeCurve) || 35));
+      gl.uniform1f(uOut.uDebanding, (Number(cfg.alDebanding) || 0) / 100);
       drawQuad(progOut);
 
       lastRenderInfo = {
@@ -895,8 +971,8 @@
         lastRectMeasureAt = 0;
       }
 
-      const cw = Math.max(140, Math.round(window.innerWidth * 0.35));
-      const ch = Math.max(140, Math.round(window.innerHeight * 0.35));
+      const cw = Math.max(96, Math.round(window.innerWidth * 0.22));
+      const ch = Math.max(96, Math.round(window.innerHeight * 0.22));
       if (alCanvas.width !== cw || alCanvas.height !== ch) {
         alCanvas.width = cw;
         alCanvas.height = ch;
@@ -922,22 +998,65 @@
       return cachedVideoRectNorm;
     };
 
+    let alRafId = null;
+    let fsChargeTimer = null;
+
+    const stopAlLoop = () => {
+      if (alRafId !== null) {
+        cancelAnimationFrame(alRafId);
+        alRafId = null;
+      }
+    };
+
+    const stopFsChargeTimer = () => {
+      if (fsChargeTimer !== null) {
+        clearInterval(fsChargeTimer);
+        fsChargeTimer = null;
+      }
+    };
+
+    const ensureFsChargeTimer = () => {
+      if (!document.fullscreenElement || !cfg.alEnabled || window.__yrBgOrPipActive) {
+        stopFsChargeTimer();
+        return;
+      }
+      if (fsChargeTimer === null) {
+        fsChargeTimer = setInterval(() => {
+          if (!document.fullscreenElement || !cfg.alEnabled || window.__yrBgOrPipActive) {
+            stopFsChargeTimer();
+            stopAlLoop();
+            return;
+          }
+          const prev = cachedCharging;
+          const next = checkIsCharging();
+          if (prev !== next) {
+            lastStaticKey = '';
+            scheduleAlFrame();
+          }
+        }, 4000);
+      }
+    };
+
+    const scheduleAlFrame = () => {
+      if (alRafId !== null) return;
+      alRafId = requestAnimationFrame(loop);
+    };
+
     const loop = (now) => {
-      requestAnimationFrame(loop);
+      alRafId = null;
 
       const isFs = Boolean(document.fullscreenElement);
-      if (!isFs) {
+      if (!isFs || !cfg.alEnabled || window.__yrBgOrPipActive) {
         if (cachedShowing) {
           cachedShowing = false;
           document.documentElement.classList.remove('__yr-al-fs-active', '__yr-al-watch');
           if (alCanvas) alCanvas.style.display = 'none';
         }
+        stopFsChargeTimer();
         return;
       }
 
-      const fpsCfg = Math.max(1, Math.min(60, Number(cfg.alFpsLimit) || 30));
-      const minInterval = 1000 / Math.min(fpsCfg, 30);
-      if (now - lastDrawAt < minInterval && cachedShowing) return;
+      ensureFsChargeTimer();
 
       const video = document.querySelector('#movie_player video, video.html5-main-video');
       if (!video) return;
@@ -961,6 +1080,7 @@
             lastDrawAt = now;
           }
         }
+        // Save Mode: stop rAF completely after static frame is drawn (zero 120Hz VSync lock!)
         return;
       }
 
@@ -972,29 +1092,75 @@
           firstFrame = true;
           renderWebGL2Frame(saveThumbImg, videoRectNorm);
         }
+        scheduleAlFrame();
         return;
       }
 
-      let fps = fpsCfg;
       if (video.paused || video.ended) {
-        fps = 1;
-      } else if (cfg.alEnergySaver && fps > 20) {
+        if (now - lastDrawAt >= 500) {
+          lastDrawAt = now;
+          renderWebGL2Frame(video, videoRectNorm);
+        }
+        // Paused: stop rAF until play/resize/seek wakes it
+        return;
+      }
+
+      const fpsCfg = Math.max(1, Math.min(60, Number(cfg.alFpsLimit) || 30));
+      let fps = Math.min(fpsCfg, 30);
+      if (cfg.alEnergySaver && fps > 20) {
         fps = 20;
       }
-      if (now - lastDrawAt < 1000 / fps) return;
-      lastDrawAt = now;
-
-      renderWebGL2Frame(video, videoRectNorm);
+      if (now - lastDrawAt >= 1000 / fps) {
+        lastDrawAt = now;
+        renderWebGL2Frame(video, videoRectNorm);
+      }
+      scheduleAlFrame();
     };
 
     window.addEventListener('resize', () => {
       lastRectMeasureAt = 0;
       lastStaticKey = '';
+      if (document.fullscreenElement) scheduleAlFrame();
     });
     document.addEventListener('fullscreenchange', () => {
       lastRectMeasureAt = 0;
       lastStaticKey = '';
+      if (document.fullscreenElement) {
+        scheduleAlFrame();
+      } else {
+        stopAlLoop();
+        stopFsChargeTimer();
+        if (cachedShowing) {
+          cachedShowing = false;
+          document.documentElement.classList.remove('__yr-al-fs-active', '__yr-al-watch');
+          if (alCanvas) alCanvas.style.display = 'none';
+        }
+      }
     });
+    const onNavOrMediaWake = () => {
+      ensureBarScanTimer();
+      if (document.fullscreenElement) {
+        lastRectMeasureAt = 0;
+        lastStaticKey = '';
+        scheduleAlFrame();
+      }
+    };
+    window.addEventListener('yt-navigate-finish', onNavOrMediaWake);
+    window.addEventListener('popstate', onNavOrMediaWake);
+    document.addEventListener(
+      'play',
+      (e) => {
+        if (e.target && e.target.tagName === 'VIDEO') onNavOrMediaWake();
+      },
+      true
+    );
+    document.addEventListener(
+      'loadeddata',
+      (e) => {
+        if (e.target && e.target.tagName === 'VIDEO') onNavOrMediaWake();
+      },
+      true
+    );
 
     window.__yrApplyAmbilightSettings = (next) => {
       if (!next || typeof next !== 'object') return;
@@ -1004,10 +1170,26 @@
       cfg.autoCropBlackBars = nextAutoCrop;
       if (prevAutoCrop !== nextAutoCrop) {
         resetBarScan(nextAutoCrop ? getVideoId() : null);
-        if (!nextAutoCrop) freeBarCanvas();
+        if (!nextAutoCrop) {
+          freeBarCanvas();
+          stopBarScanTimer();
+        } else {
+          ensureBarScanTimer();
+        }
       }
       lastStaticKey = '';
       lastRectMeasureAt = 0;
+      if (document.fullscreenElement && cfg.alEnabled) {
+        scheduleAlFrame();
+      } else {
+        stopAlLoop();
+        stopFsChargeTimer();
+        if (cachedShowing) {
+          cachedShowing = false;
+          document.documentElement.classList.remove('__yr-al-fs-active', '__yr-al-watch');
+          if (alCanvas) alCanvas.style.display = 'none';
+        }
+      }
     };
 
     window.__yrGetAmbilightDebugState = () => ({
@@ -1020,10 +1202,11 @@
       glFailed,
       saveModeActive: Boolean(cfg.alSaveMode) && !checkIsCharging(),
       charging: checkIsCharging(),
+      rafActive: alRafId !== null,
       lastRenderInfo,
     });
 
-    requestAnimationFrame(loop);
+    if (document.fullscreenElement) scheduleAlFrame();
   } catch (e) {
     console.error('[YoutubeRust ambilight]', e);
   }

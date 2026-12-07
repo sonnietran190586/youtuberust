@@ -57,22 +57,44 @@
       'playerAds',
       'adSlots',
       'adBreakHeartbeatParams',
+      'adBreakParams',
+      'adThrottles',
+      'adNextParams',
     ];
+
+    const isAdItem = (item) => {
+      if (!item || typeof item !== 'object') return false;
+      return Boolean(
+        item.adSlotRenderer ||
+          item.ytmAdSlotRenderer ||
+          item.promotedSparklesWebRenderer ||
+          item.promotedSparklesTextSearchRenderer ||
+          item.compactPromotedVideoRenderer ||
+          item.inFeedAdLayoutRenderer ||
+          item.statementBannerRenderer ||
+          item.reelItemRenderer?.isAd ||
+          item.richItemRenderer?.content?.adSlotRenderer ||
+          item.richItemRenderer?.content?.inFeedAdLayoutRenderer
+      );
+    };
 
     const pruneAdItemsInArray = (arr) => {
       if (!Array.isArray(arr)) return;
       for (let i = arr.length - 1; i >= 0; i--) {
         const item = arr[i];
         if (!item || typeof item !== 'object') continue;
-        if (
-          item.adSlotRenderer ||
-          item.promotedSparklesWebRenderer ||
-          item.compactPromotedVideoRenderer ||
-          (item.richItemRenderer &&
-            item.richItemRenderer.content &&
-            item.richItemRenderer.content.adSlotRenderer)
-        ) {
+        if (isAdItem(item)) {
           arr.splice(i, 1);
+          continue;
+        }
+        if (item.itemSectionRenderer && Array.isArray(item.itemSectionRenderer.contents)) {
+          pruneAdItemsInArray(item.itemSectionRenderer.contents);
+        }
+        if (item.richGridRenderer && Array.isArray(item.richGridRenderer.contents)) {
+          pruneAdItemsInArray(item.richGridRenderer.contents);
+        }
+        if (item.sectionListRenderer && Array.isArray(item.sectionListRenderer.contents)) {
+          pruneAdItemsInArray(item.sectionListRenderer.contents);
         }
       }
     };
@@ -129,19 +151,23 @@
       return obj;
     };
 
-    try {
-      let initialPlayerVal = window.ytInitialPlayerResponse;
-      if (initialPlayerVal && window.__yrAdblockEnabled) pruneYouTubeAds(initialPlayerVal);
-      Object.defineProperty(window, 'ytInitialPlayerResponse', {
-        configurable: true,
-        get() {
-          return initialPlayerVal;
-        },
-        set(val) {
-          initialPlayerVal = window.__yrAdblockEnabled ? pruneYouTubeAds(val) : val;
-        },
-      });
-    } catch (_) {}
+    const hookGlobalData = (propName) => {
+      try {
+        let currentVal = window[propName];
+        if (currentVal && window.__yrAdblockEnabled) pruneYouTubeAds(currentVal);
+        Object.defineProperty(window, propName, {
+          configurable: true,
+          get() {
+            return currentVal;
+          },
+          set(val) {
+            currentVal = window.__yrAdblockEnabled ? pruneYouTubeAds(val) : val;
+          },
+        });
+      } catch (_) {}
+    };
+    hookGlobalData('ytInitialPlayerResponse');
+    hookGlobalData('ytInitialData');
 
     const origParse = JSON.parse;
     JSON.parse = function (...args) {
@@ -267,9 +293,15 @@
         ytd-rich-section-renderer:has(ytd-statement-banner-renderer),
         ytd-enforcement-message-view-model,
         tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
-        ytm-promoted-sparkles-web-renderer, ytm-companion-ad-renderer,
-        ytm-promoted-video-renderer, ad-slot-renderer,
-        ytm-statement-banner-renderer, ytm-rich-item-renderer:has(ad-slot-renderer),
+        ytm-promoted-sparkles-web-renderer, ytm-promoted-sparkles-text-search-renderer,
+        ytm-companion-ad-renderer, ytm-promoted-video-renderer,
+        ytm-ad-slot-renderer, ytm-in-feed-ad-layout-renderer,
+        feed-ad-metadata-view-model, ad-avatar-lockup-view-model,
+        ad-slot-renderer, ytm-statement-banner-renderer,
+        ytm-rich-item-renderer:has(ad-slot-renderer),
+        ytm-rich-section-renderer:has(ad-slot-renderer),
+        ytm-item-section-renderer:has(ad-slot-renderer),
+        ytm-video-with-context-renderer:has(ad-slot-renderer),
         .ytp-ad-module, .ytp-ad-overlay-container,
         .ytp-ad-text-overlay, ytd-merch-shelf-renderer {
           display: none !important;
@@ -301,28 +333,43 @@
       if (!window.__yrAdblockEnabled) return;
       const player = document.querySelector('.html5-video-player');
       const video = document.querySelector('video.html5-main-video, video');
-      if (player && player.classList.contains('ad-showing') && video) {
+      const isAd = Boolean(player && player.classList.contains('ad-showing'));
+      if (isAd && video) {
+        if (video.__yrPreAdMuted === undefined) {
+          video.__yrPreAdMuted = Boolean(video.muted);
+        }
         video.muted = true;
-        if (Number.isFinite(video.duration) && video.duration > 0) {
+        if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.15) {
           video.currentTime = video.duration;
         }
+      } else if (!isAd && video && video.__yrPreAdMuted !== undefined) {
+        video.muted = video.__yrPreAdMuted;
+        delete video.__yrPreAdMuted;
       }
       const skipBtn = document.querySelector(
-        '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern'
+        '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button'
       );
       if (skipBtn instanceof HTMLElement) {
         skipBtn.click();
       }
     };
 
+    let sweepTimer = null;
+    const scheduleSweep = () => {
+      if (sweepTimer !== null) return;
+      sweepTimer = setTimeout(() => {
+        sweepTimer = null;
+        syncBaseStyle();
+        skipActiveVideoAd();
+      }, 150);
+    };
+
     const startDomWatcher = () => {
       syncBaseStyle();
+      skipActiveVideoAd();
       const target = document.documentElement;
       if (target) {
-        const observer = new MutationObserver(() => {
-          syncBaseStyle();
-          skipActiveVideoAd();
-        });
+        const observer = new MutationObserver(scheduleSweep);
         observer.observe(target, { childList: true, subtree: true });
       }
     };

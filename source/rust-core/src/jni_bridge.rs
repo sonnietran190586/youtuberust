@@ -45,7 +45,7 @@ pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeInit(
     let handle = CORE.get_or_init(|| {
         let filters_dir = PathBuf::from(&dir_str);
         let data_dir = filters_dir.parent().unwrap_or(&filters_dir).to_path_buf();
-        let state = Arc::new(AdblockState::load_initial(&filters_dir));
+        let state = Arc::new(AdblockState::load_seed_only(&filters_dir));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -80,6 +80,15 @@ pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeLoadVideoSt
     let Some(core) = CORE.get() else { return make_jstring(&mut env, "null"); };
     let result = local_store::load_video_state(&core.data_dir, &read_jstring(&mut env, &id));
     make_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeFlushVideoState(
+    _env: JNIEnv, _class: JClass,
+) {
+    if let Some(core) = CORE.get() {
+        let _ = local_store::flush_video_state(&core.data_dir);
+    }
 }
 
 #[no_mangle]
@@ -229,6 +238,57 @@ pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeGetCosmetic
     }
     let css = format!("{} {{ display: none !important; }}", selectors.join(", "));
     make_jstring(&mut env, &css)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeGetCosmeticScript(
+    mut env: JNIEnv,
+    _class: JClass,
+    url_jstr: JString,
+) -> jstring {
+    let Some(core) = CORE.get() else {
+        return make_jstring(&mut env, "");
+    };
+    let url = read_jstring(&mut env, &url_jstr);
+    if is_google_auth_url(&url) {
+        return make_jstring(&mut env, "");
+    }
+    let (_, injected_script) = core.state.cosmetic_for_url(&url);
+    make_jstring(&mut env, &injected_script)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeAddCustomFilterList(
+    mut env: JNIEnv,
+    _class: JClass,
+    url_jstr: JString,
+    label_jstr: JString,
+) -> jstring {
+    let Some(core) = CORE.get() else {
+        return make_jstring(&mut env, "error:Core not initialized");
+    };
+    let url = read_jstring(&mut env, &url_jstr);
+    let label = read_jstring(&mut env, &label_jstr);
+    match core.state.add_custom_list(&url, &label, &core.filters_dir) {
+        Ok(json) => make_jstring(&mut env, &json),
+        Err(err) => make_jstring(&mut env, &format!("error:{err}")),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeRemoveCustomFilterList(
+    mut env: JNIEnv,
+    _class: JClass,
+    list_id_jstr: JString,
+) -> jstring {
+    let Some(core) = CORE.get() else {
+        return make_jstring(&mut env, "error:Core not initialized");
+    };
+    let list_id = read_jstring(&mut env, &list_id_jstr);
+    match core.state.remove_custom_list(&list_id, &core.filters_dir) {
+        Ok(json) => make_jstring(&mut env, &json),
+        Err(err) => make_jstring(&mut env, &format!("error:{err}")),
+    }
 }
 
 #[no_mangle]

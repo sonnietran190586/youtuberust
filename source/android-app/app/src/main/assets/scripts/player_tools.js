@@ -1493,50 +1493,28 @@
       return pts.join(' ');
     };
 
-    const appendFilterEl = (defs, id, sharpenAmount, satValue, contrastAmount) => {
+    const appendFilterEl = (defs, id, sharpenAmount) => {
+      if (sharpenAmount <= 0) return;
       const f = document.createElementNS(SVG_NS, 'filter');
       f.setAttribute('id', id);
       f.setAttribute('color-interpolation-filters', 'sRGB');
-      let lastRes = 'SourceGraphic';
-
-      if (sharpenAmount > 0) {
-        const conv = document.createElementNS(SVG_NS, 'feConvolveMatrix');
-        conv.setAttribute('in', lastRes);
-        conv.setAttribute('order', '3');
-        conv.setAttribute('preserveAlpha', 'true');
-        const c = (1 + 4 * sharpenAmount).toFixed(4);
-        const e = (-sharpenAmount).toFixed(4);
-        conv.setAttribute('kernelMatrix', `0 ${e} 0 ${e} ${c} ${e} 0 ${e} 0`);
-        conv.setAttribute('result', 'fx_sharp');
-        f.appendChild(conv);
-        lastRes = 'fx_sharp';
-      }
-
-      if (satValue !== 1) {
-        const sat = document.createElementNS(SVG_NS, 'feColorMatrix');
-        sat.setAttribute('in', lastRes);
-        sat.setAttribute('type', 'saturate');
-        sat.setAttribute('values', satValue.toFixed(3));
-        sat.setAttribute('result', 'fx_sat');
-        f.appendChild(sat);
-        lastRes = 'fx_sat';
-      }
-
-      if (contrastAmount > 0) {
-        const ct = document.createElementNS(SVG_NS, 'feComponentTransfer');
-        ct.setAttribute('in', lastRes);
-        ct.setAttribute('result', 'fx_contrast');
-        const table = buildSCurveTable(contrastAmount);
-        for (const ch of ['feFuncR', 'feFuncG', 'feFuncB']) {
-          const fn = document.createElementNS(SVG_NS, ch);
-          fn.setAttribute('type', 'table');
-          fn.setAttribute('tableValues', table);
-          ct.appendChild(fn);
-        }
-        f.appendChild(ct);
-      }
-
+      const conv = document.createElementNS(SVG_NS, 'feConvolveMatrix');
+      conv.setAttribute('in', 'SourceGraphic');
+      conv.setAttribute('order', '3');
+      conv.setAttribute('preserveAlpha', 'true');
+      const c = (1 + 4 * sharpenAmount).toFixed(4);
+      const e = (-sharpenAmount).toFixed(4);
+      conv.setAttribute('kernelMatrix', `0 ${e} 0 ${e} ${c} ${e} 0 ${e} 0`);
+      f.appendChild(conv);
       defs.appendChild(f);
+    };
+
+    const VIDEO_FX_FILTERS = {
+      enhance_low: 'url(#__yr_fx_enhance_low) saturate(1.115) contrast(1.04)',
+      enhance_med: 'url(#__yr_fx_enhance_med) saturate(1.234) contrast(1.08)',
+      enhance_high: 'url(#__yr_fx_enhance_high) saturate(1.35) contrast(1.12)',
+      vivid: 'saturate(1.38)',
+      sharpen: 'url(#__yr_fx_sharpen)',
     };
 
     const ensureVideoEffectsSvg = () => {
@@ -1547,11 +1525,10 @@
         svg.setAttribute('aria-hidden', 'true');
         svg.style.cssText = 'position:fixed;width:0;height:0;pointer-events:none;opacity:0;';
         const defs = document.createElementNS(SVG_NS, 'defs');
-        appendFilterEl(defs, '__yr_fx_enhance_low', 0.4 * 0.33, 1.0 + 0.35 * 0.33, 0.25 * 0.33);
-        appendFilterEl(defs, '__yr_fx_enhance_med', 0.4 * 0.67, 1.0 + 0.35 * 0.67, 0.25 * 0.67);
-        appendFilterEl(defs, '__yr_fx_enhance_high', 0.4, 1.35, 0.25);
-        appendFilterEl(defs, '__yr_fx_vivid', 0, 1.38, 0);
-        appendFilterEl(defs, '__yr_fx_sharpen', 0.7, 1.0, 0);
+        appendFilterEl(defs, '__yr_fx_enhance_low', 0.4 * 0.33);
+        appendFilterEl(defs, '__yr_fx_enhance_med', 0.4 * 0.67);
+        appendFilterEl(defs, '__yr_fx_enhance_high', 0.4);
+        appendFilterEl(defs, '__yr_fx_sharpen', 0.7);
         svg.appendChild(defs);
         (document.body || document.documentElement).appendChild(svg);
       }
@@ -1559,16 +1536,10 @@
       if (!document.getElementById('__yr_video_fx_css')) {
         const style = document.createElement('style');
         style.id = '__yr_video_fx_css';
-        style.textContent = [
-          'enhance_low',
-          'enhance_med',
-          'enhance_high',
-          'vivid',
-          'sharpen',
-        ]
+        style.textContent = Object.entries(VIDEO_FX_FILTERS)
           .map(
-            (id) =>
-              `html[data-yr-video-fx="${id}"] #movie_player video, html[data-yr-video-fx="${id}"] video.html5-main-video { filter: url(#__yr_fx_${id}) !important; }`
+            ([id, filterCss]) =>
+              `html[data-yr-video-fx="${id}"] #movie_player video, html[data-yr-video-fx="${id}"] video.html5-main-video { filter: ${filterCss} !important; }`
           )
           .join('\n');
         (document.head || document.documentElement).appendChild(style);
@@ -1797,6 +1768,13 @@
     const syncPlayer = () => {
       ensurePipStyle();
       ensureVideoEffectsSvg();
+      if (window.__yrBgOrPipActive && !isPipMode) {
+        bindVideoEvents();
+        saveVideoStateIfDue();
+        tickAutomationTimers();
+        reportPlaybackState();
+        return;
+      }
       if (window.__yrVideoEffect) {
         window.__yrApplyVideoEffect(window.__yrVideoEffect);
       }
@@ -2011,18 +1989,18 @@
       ensurePlayerActionButtons();
     });
 
-    let obsPending = false;
+    let obsTimer = null;
     const attachObserver = () => {
       const root = document.documentElement;
       if (!root) return;
       const obs = new MutationObserver(() => {
-        if (obsPending) return;
-        obsPending = true;
-        requestAnimationFrame(() => {
-          obsPending = false;
+        if (obsTimer !== null || window.__yrBgOrPipActive) return;
+        obsTimer = setTimeout(() => {
+          obsTimer = null;
+          if (window.__yrBgOrPipActive) return;
           syncOpenAppButtonVisibility();
           ensurePlayerActionButtons();
-        });
+        }, 250);
       });
       obs.observe(root, { childList: true, subtree: true });
     };
@@ -2267,7 +2245,7 @@
     window.addEventListener('popstate', syncPlayer);
     window.addEventListener('resize', applyVideoAndContainerRotation);
     window.addEventListener('scroll', syncWatchChipsTop, { passive: true });
-    setInterval(syncPlayer, 300);
+    setInterval(syncPlayer, 1000);
   } catch (e) {
     console.error('[YoutubeRust player_tools]', e);
   }

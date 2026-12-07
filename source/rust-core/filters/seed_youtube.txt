@@ -6,7 +6,9 @@
 ||googletagmanager.com^
 ||google-analytics.com^
 ||adservice.google.com^
+||s0.2mdn.net^
 ||youtube.com/api/stats/ads^
+||youtube.com/api/stats/qoe?*adformat=
 ||youtube.com/pagead/^
 ||youtube.com/ptracking^
 ||youtube.com/get_midroll_info^
@@ -27,7 +29,12 @@ youtube.com##.ytp-ad-overlay-container
 youtube.com##.ytp-ad-text-overlay
 youtube.com##ytd-merch-shelf-renderer
 youtube.com##ytm-promoted-sparkles-web-renderer
+youtube.com##ytm-promoted-sparkles-text-search-renderer
 youtube.com##ytm-companion-ad-renderer
 youtube.com##ytm-promoted-video-renderer
+youtube.com##ytm-ad-slot-renderer
+youtube.com##ytm-in-feed-ad-layout-renderer
 youtube.com##ad-slot-renderer
+youtube.com##feed-ad-metadata-view-model
+youtube.com##ad-avatar-lockup-view-model
 youtube.com##ytm-statement-banner-renderer

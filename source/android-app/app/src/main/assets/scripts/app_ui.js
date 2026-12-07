@@ -55,6 +55,8 @@
     let alTab = 'general';
     let qualityTab = 'wifi';
     let lastNotiCheckStatus = '';
+    let customFilterMsg = '';
+    let customFilterMsgIsError = false;
     let pickerActive = false;
     let pickerChain = [];
     let pickerIndex = 0;
@@ -336,6 +338,12 @@
         label: tr('Độc quyền / Quà tặng', 'Exclusive access'),
         desc: tr('Giới thiệu sản phẩm được tài trợ', 'Free product or early-access showcase'),
         color: '#10b981',
+      },
+      {
+        id: 'hook',
+        label: tr('Hook / Câu dẫn', 'Hook / Greetings'),
+        desc: tr('Đoạn câu dẫn hoặc chào hỏi ngắn đầu video', 'Short intro hook or greeting before main content'),
+        color: '#395699',
       },
     ];
 
@@ -2256,7 +2264,10 @@
               updateMsg.textContent = res.ok
                 ? tr(`Xong (${res.summary || 'đã làm mới'})`, `Done (${res.summary || 'refreshed'})`)
                 : tr(`Lỗi: ${res.error || 'thất bại'}`, `Error: ${res.error || 'failed'}`);
-              if (settingsOpen && settingsPage === 'adblock') renderSettingsContent(sheet);
+              if (settingsOpen && settingsPage === 'adblock') {
+                const curSheet = document.getElementById('__yr_settings_sheet');
+                if (curSheet) renderSettingsContent(curSheet);
+              }
             } catch (_) {}
           };
           if (
@@ -2345,22 +2356,186 @@
 
         const secLists = makeSec(tr(`Danh sách bộ lọc (${lists.length})`, `Filter Lists (${lists.length})`));
         for (const item of lists) {
-          addToggleRow(
-            secLists,
-            item.label || item.id,
-            item.loaded ? tr('Đã nạp', 'Loaded') : tr('Chưa tải về máy', 'Not downloaded yet'),
-            Boolean(item.enabled),
-            (next) => {
+          const r = document.createElement('div');
+          r.className = 'yr-row';
+
+          const t = document.createElement('div');
+          t.style.cssText = 'flex:1;min-width:0;';
+
+          const l = document.createElement('div');
+          l.className = 'yr-row-label';
+          l.style.wordBreak = 'break-word';
+          l.textContent = item.label || item.id;
+          t.appendChild(l);
+
+          const h = document.createElement('div');
+          h.className = 'yr-row-hint';
+          const loadedHint = item.loaded ? tr('Đã nạp', 'Loaded') : tr('Chưa tải về máy', 'Not downloaded yet');
+          if (item.custom && item.url) {
+            h.style.wordBreak = 'break-all';
+            h.textContent = `${loadedHint} · ${item.url}`;
+          } else {
+            h.textContent = loadedHint;
+          }
+          t.appendChild(h);
+
+          r.appendChild(t);
+
+          if (item.custom === true) {
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'yr-action-btn';
+            removeBtn.style.cssText = 'min-height:32px;padding:0 10px;font-size:12px;flex-shrink:0;';
+            removeBtn.textContent = tr('Xóa', 'Remove');
+            removeBtn.setAttribute(
+              'aria-label',
+              tr(`Xóa ${item.label || item.id}`, `Remove ${item.label || item.id}`)
+            );
+            removeBtn.onclick = (e) => {
+              e.stopPropagation();
+              try {
+                const res = window.AndroidBridge?.removeCustomFilterList?.(item.id);
+                if (typeof res === 'string' && res.startsWith('error:')) {
+                  const errMsg = res.slice(6).trim() || res;
+                  customFilterMsg = tr(`Lỗi: ${errMsg}`, `Error: ${errMsg}`);
+                  customFilterMsgIsError = true;
+                } else {
+                  customFilterMsg = '';
+                  customFilterMsgIsError = false;
+                }
+              } catch (err) {
+                customFilterMsg = tr(`Lỗi: ${err?.message || err}`, `Error: ${err?.message || err}`);
+                customFilterMsgIsError = true;
+              }
+              renderSettingsContent(sheet);
+            };
+            r.appendChild(removeBtn);
+          }
+
+          r.appendChild(
+            createToggle(Boolean(item.enabled), (next) => {
               if (
                 window.AndroidBridge &&
                 typeof window.AndroidBridge.setFilterListEnabled === 'function'
               ) {
                 window.AndroidBridge.setFilterListEnabled(item.id, next);
               }
-            }
+            })
           );
+          secLists.appendChild(r);
         }
         body.appendChild(secLists);
+
+        const secAddCustom = makeSec(tr('Thêm bộ lọc uBlock (Custom URL)', 'Add custom uBlock filter list'));
+        const formBox = document.createElement('div');
+        formBox.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+
+        const inputStyle =
+          'box-sizing:border-box;width:100%;height:40px;padding:0 12px;border:1px solid #353535;border-radius:10px;background:#101010;color:#FFFFFF;font:13px Roboto,system-ui,sans-serif;outline:none;';
+
+        const urlInput = document.createElement('input');
+        urlInput.type = 'url';
+        urlInput.placeholder = 'https://raw.githubusercontent.com/.../filters.txt';
+        urlInput.autocomplete = 'off';
+        urlInput.spellcheck = false;
+        urlInput.style.cssText = inputStyle;
+
+        const labelInput = document.createElement('input');
+        labelInput.type = 'text';
+        labelInput.placeholder = tr('Tên bộ lọc (tùy chọn)', 'Filter list name (optional)');
+        labelInput.autocomplete = 'off';
+        labelInput.style.cssText = inputStyle;
+
+        const statusEl = document.createElement('div');
+        statusEl.style.cssText = 'font-size:12px;line-height:1.35;word-break:break-word;';
+        const setCustomStatus = (msg, isError) => {
+          customFilterMsg = msg || '';
+          customFilterMsgIsError = Boolean(isError);
+          if (customFilterMsg) {
+            statusEl.style.display = 'block';
+            statusEl.style.color = customFilterMsgIsError ? '#FF6B63' : '#A8A8A8';
+            statusEl.textContent = customFilterMsg;
+          } else {
+            statusEl.style.display = 'none';
+            statusEl.textContent = '';
+          }
+        };
+        setCustomStatus(customFilterMsg, customFilterMsgIsError);
+
+        const actionRow = document.createElement('div');
+        actionRow.style.cssText = 'display:flex;justify-content:flex-end;margin-top:2px;';
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'yr-action-btn primary';
+        addBtn.textContent = tr('Thêm & Cập nhật', 'Add & Update');
+        addBtn.onclick = () => {
+          const url = urlInput.value.trim();
+          const label = labelInput.value.trim();
+          if (!url) {
+            setCustomStatus(
+              tr('Vui lòng nhập URL bộ lọc.', 'Please enter a filter list URL.'),
+              true
+            );
+            urlInput.focus();
+            return;
+          }
+          if (
+            !window.AndroidBridge ||
+            typeof window.AndroidBridge.addCustomFilterList !== 'function'
+          ) {
+            setCustomStatus(
+              tr('Cầu nối thêm bộ lọc chưa sẵn sàng.', 'Custom filter list bridge is unavailable.'),
+              true
+            );
+            return;
+          }
+          let result = '';
+          try {
+            result = String(window.AndroidBridge.addCustomFilterList(url, label) || '');
+          } catch (err) {
+            setCustomStatus(
+              tr(`Lỗi: ${err?.message || err}`, `Error: ${err?.message || err}`),
+              true
+            );
+            return;
+          }
+          if (result.startsWith('error:')) {
+            const errText = result.slice(6).trim() || result;
+            setCustomStatus(tr(`Lỗi: ${errText}`, `Error: ${errText}`), true);
+            return;
+          }
+          urlInput.value = '';
+          labelInput.value = '';
+          setCustomStatus(
+            tr('Đã thêm bộ lọc. Đang tải danh sách...', 'Filter list added. Updating filters...'),
+            false
+          );
+          window.__yrOnFiltersUpdated = (resJson) => {
+            try {
+              const res = JSON.parse(resJson || '{}');
+              customFilterMsg = res.ok
+                ? tr(`Đã cập nhật (${res.summary || 'xong'})`, `Updated (${res.summary || 'done'})`)
+                : tr(`Lỗi cập nhật: ${res.error || 'thất bại'}`, `Update error: ${res.error || 'failed'}`);
+              customFilterMsgIsError = !res.ok;
+              if (settingsOpen && settingsPage === 'adblock') {
+                const curSheet = document.getElementById('__yr_settings_sheet');
+                if (curSheet) renderSettingsContent(curSheet);
+              }
+            } catch (_) {}
+          };
+          if (typeof window.AndroidBridge.updateFiltersNowAsync === 'function') {
+            window.AndroidBridge.updateFiltersNowAsync();
+          }
+          renderSettingsContent(sheet);
+        };
+
+        actionRow.appendChild(addBtn);
+        formBox.appendChild(urlInput);
+        formBox.appendChild(labelInput);
+        formBox.appendChild(statusEl);
+        formBox.appendChild(actionRow);
+        secAddCustom.appendChild(formBox);
+        body.appendChild(secAddCustom);
         return;
       }
 
@@ -2594,8 +2769,9 @@
     document.addEventListener('pointerdown', syncNativeOverlayFlag, true);
     document.addEventListener('touchend', syncNativeOverlayFlag, true);
     document.addEventListener('pointerup', syncNativeOverlayFlag, true);
-    setInterval(syncNativeOverlayFlag, 350);
     setInterval(() => {
+      if (window.__yrBgOrPipActive) return;
+      syncNativeOverlayFlag();
       syncBottomBar();
       syncFloatPicker();
       syncTopbarInfoButton();

@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.verify.domain.DomainVerificationManager
 import android.content.pm.verify.domain.DomainVerificationUserState
@@ -45,6 +46,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -100,7 +102,16 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var fullscreenVideoTopPx: Int = -1
     private var suppressAutoPipOnce: Boolean = false
+    @Volatile
     private var isActivityResumed: Boolean = false
+    @Volatile
+    private var cachedVideoEffect: String = "off"
+    @Volatile
+    private var cachedAlEnabled: Boolean = true
+    @Volatile
+    private var cachedAlSaveMode: Boolean = true
+    @Volatile
+    private var lastCosmeticKey: String = ""
     private var resyncPlayerAfterPipExit: Boolean = false
     @Volatile
     private var isWebOverlayOpen: Boolean = false
@@ -115,6 +126,7 @@ class MainActivity : AppCompatActivity() {
     private val sleepTimerRunnable = Runnable { executeSleepTimerExpiry() }
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var thermalLogger: ThermalTelemetryLogger
     private val diagnosticEventLock = Any()
     private val diagnosticEvents = ArrayDeque<String>()
 
@@ -194,11 +206,15 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        WebView.setWebContentsDebuggingEnabled(true)
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
 
         val filtersDir = File(filesDir, "filters").apply { mkdirs() }
         RustBridge.nativeInit(filtersDir.absolutePath)
         syncNativeAdblockFlagFromPrefs()
+        thermalLogger = ThermalTelemetryLogger(this, ioExecutor) { buildThermalSnapshot() }
+        thermalLogger.start()
 
         scriptBackgroundPlay = readAsset("scripts/background_play.js")
         scriptAdblockCleaner = readAsset("scripts/adblock_cleaner.js")
@@ -410,12 +426,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveVideoStateThen(action: () -> Unit) {
         if (!::webView.isInitialized) {
+            ioExecutor.execute { RustBridge.nativeFlushVideoState() }
             action()
             return
         }
         webView.evaluateJavascript(
             "window.__yrSaveVideoStateNow ? window.__yrSaveVideoStateNow() : false;"
-        ) { action() }
+        ) {
+            ioExecutor.execute { RustBridge.nativeFlushVideoState() }
+            action()
+        }
     }
 
     private fun resolveIncomingYouTubeUrl(intent: Intent?): String? {
@@ -425,11 +445,15 @@ class MainActivity : AppCompatActivity() {
         if (host == "youtu.be") {
             val id = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
             val t = uri.getQueryParameter("t")
-            return if (t.isNullOrBlank()) {
-                "https://m.youtube.com/watch?v=$id"
-            } else {
-                "https://m.youtube.com/watch?v=$id&t=$t"
+            val builder = Uri.Builder()
+                .scheme("https")
+                .authority("m.youtube.com")
+                .path("/watch")
+                .appendQueryParameter("v", id)
+            if (!t.isNullOrBlank()) {
+                builder.appendQueryParameter("t", t)
             }
+            return builder.build().toString()
         }
         if (host == "youtube.com" || host.endsWith(".youtube.com")) {
             return uri.buildUpon().scheme("https").authority("m.youtube.com").build().toString()
@@ -467,10 +491,26 @@ class MainActivity : AppCompatActivity() {
                     return false
                 }
                 if (url.startsWith("https://") || url.startsWith("http://")) {
-                    suppressAutoPipOnce = true
-                    runCatching {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    }
+                    if (isFinishing || isDestroyed) return true
+                    val parsedUri = runCatching { Uri.parse(url) }.getOrNull() ?: return true
+                    val host = parsedUri.host?.takeIf { it.isNotBlank() } ?: url
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(AppLang.t(this@MainActivity, "Mở liên kết ngoài", "Open external link"))
+                        .setMessage(
+                            AppLang.t(
+                                this@MainActivity,
+                                "Bạn sắp rời YouTube để mở \"$host\" bằng trình duyệt ngoài trên điện thoại.",
+                                "You are leaving YouTube to open \"$host\" in your phone's external browser."
+                            )
+                        )
+                        .setPositiveButton(AppLang.t(this@MainActivity, "Tiếp tục", "Continue")) { _, _ ->
+                            suppressAutoPipOnce = true
+                            runCatching {
+                                startActivity(Intent(Intent.ACTION_VIEW, parsedUri))
+                            }
+                        }
+                        .setNegativeButton(AppLang.t(this@MainActivity, "Hủy", "Cancel"), null)
+                        .show()
                 }
                 return true
             }
@@ -482,6 +522,9 @@ class MainActivity : AppCompatActivity() {
                 val req = request ?: return null
                 val url = req.url?.toString() ?: return null
                 if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                    return null
+                }
+                if (isFastAllowCdnRequest(url)) {
                     return null
                 }
 
@@ -536,6 +579,7 @@ class MainActivity : AppCompatActivity() {
                     currentPageUrl = url
                 }
                 injectAllScripts(view, url)
+                thermalLogger.onStateUpdated("activity_change")
             }
         }
 
@@ -568,6 +612,7 @@ class MainActivity : AppCompatActivity() {
                     "window.__yrOnFullscreenChanged && window.__yrOnFullscreenChanged(true, false);",
                     null
                 )
+                thermalLogger.onStateUpdated("activity_change")
             }
 
             override fun onHideCustomView() {
@@ -592,6 +637,7 @@ class MainActivity : AppCompatActivity() {
             "window.__yrOnFullscreenChanged && window.__yrOnFullscreenChanged(false, false);",
             null
         )
+        thermalLogger.onStateUpdated("activity_change")
     }
 
     private fun setSystemBarsHidden(hidden: Boolean) {
@@ -638,17 +684,74 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isYouTubeHostUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "youtube.com" || host.endsWith(".youtube.com")
+    }
+
+    private fun isTrustedYouTubeOrigin(): Boolean {
+        val uri = runCatching { Uri.parse(currentPageUrl) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host == "accounts.youtube.com" || host == "consent.youtube.com") return false
+        return host == "youtube.com" || host.endsWith(".youtube.com")
+    }
+
+    private fun isFastAllowCdnRequest(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host == "i.ytimg.com" ||
+            host == "yt3.ggpht.com" ||
+            host == "yt3.googleusercontent.com" ||
+            host == "fonts.gstatic.com" ||
+            host == "fonts.googleapis.com"
+        ) {
+            return true
+        }
+        if (host.endsWith(".googlevideo.com") || host == "googlevideo.com") {
+            val path = uri.path ?: ""
+            if (path.contains("/videoplayback") &&
+                !url.contains("&oad=", ignoreCase = true) &&
+                !url.contains("&ctier=l", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     private fun injectRustCosmeticCss(view: WebView?, url: String?) {
         val wv = view ?: return
         val u = url ?: return
         if (RustBridge.nativeIsGoogleAuthUrl(u)) return
-        val css = RustBridge.nativeGetCosmeticCss(u)
-        if (css.isNotEmpty()) {
-            val quoted = JSONObject.quote(css)
-            wv.evaluateJavascript(
-                "window.__yrApplyRustCosmeticCss && window.__yrApplyRustCosmeticCss($quoted);",
-                null
-            )
+        val isYt = isYouTubeHostUrl(u)
+        val uriKey = runCatching {
+            val parsed = Uri.parse(u)
+            "${parsed.host.orEmpty()}${parsed.path.orEmpty()}"
+        }.getOrDefault(u)
+        if (uriKey == lastCosmeticKey) return
+        lastCosmeticKey = uriKey
+
+        ioExecutor.execute {
+            val css = RustBridge.nativeGetCosmeticCss(u)
+            val script = if (isYt) RustBridge.nativeGetCosmeticScript(u) else ""
+            if (css.isEmpty() && script.isEmpty()) return@execute
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (css.isNotEmpty()) {
+                    val quoted = JSONObject.quote(css)
+                    wv.evaluateJavascript(
+                        "window.__yrApplyRustCosmeticCss && window.__yrApplyRustCosmeticCss($quoted);",
+                        null
+                    )
+                }
+                if (script.isNotEmpty()) {
+                    wv.evaluateJavascript(script, null)
+                }
+            }
         }
     }
 
@@ -737,6 +840,8 @@ class MainActivity : AppCompatActivity() {
         isActivityResumed = false
         syncKeepScreenOn()
         pushWebBackgroundState(true)
+        thermalLogger.onStateUpdated("activity_change")
+        ioExecutor.execute { RustBridge.nativeFlushVideoState() }
         super.onPause()
     }
 
@@ -745,6 +850,8 @@ class MainActivity : AppCompatActivity() {
         isActivityResumed = false
         syncKeepScreenOn()
         pushWebBackgroundState(true)
+        thermalLogger.onStateUpdated("activity_change")
+        ioExecutor.execute { RustBridge.nativeFlushVideoState() }
         super.onStop()
     }
 
@@ -766,6 +873,7 @@ class MainActivity : AppCompatActivity() {
         val shouldResyncAfterPipExit = resyncPlayerAfterPipExit && !isInPictureInPictureMode
         if (shouldResyncAfterPipExit) resyncPlayerAfterPipExit = false
         syncKeepScreenOn()
+        thermalLogger.onStateUpdated("activity_change")
         recordDiagnosticEvent("activity:resume-complete", diagnosticLifecycleDetail())
         if (shouldResyncAfterPipExit) {
             webView.postDelayed({
@@ -879,6 +987,7 @@ class MainActivity : AppCompatActivity() {
         resyncPlayerAfterPipExit = !isInPictureInPictureMode
         pushWebBackgroundState(isInPictureInPictureMode)
         syncKeepScreenOn()
+        thermalLogger.onStateUpdated("activity_change")
         ViewCompat.requestApplyInsets(rootContainer)
         webView.evaluateJavascript(
             "window.__yrSetPipMode && window.__yrSetPipMode($isInPictureInPictureMode);",
@@ -891,13 +1000,53 @@ class MainActivity : AppCompatActivity() {
         recordDiagnosticEvent("activity:pip-mode-applied", "callbackPip=$isInPictureInPictureMode,${diagnosticLifecycleDetail()}")
     }
 
+    private fun applyCachedSettingsFromJson(obj: JSONObject) {
+        if (obj.has("adblockEnabled")) {
+            RustBridge.nativeSetAdblockEnabled(obj.getBoolean("adblockEnabled"))
+        }
+        if (obj.has("videoEffect")) {
+            cachedVideoEffect = obj.optString("videoEffect", "off").ifBlank { "off" }
+        }
+        if (obj.has("alEnabled")) {
+            cachedAlEnabled = obj.optBoolean("alEnabled", true)
+        }
+        if (obj.has("alSaveMode")) {
+            cachedAlSaveMode = obj.optBoolean("alSaveMode", true)
+        }
+    }
+
+    private fun buildThermalSnapshot(): ThermalTelemetryLogger.ActivitySnapshot {
+        val pip = isInPictureInPictureMode
+        val fg = isActivityResumed && !pip
+        val act = when {
+            customView != null -> "fullscreen"
+            pip -> "pip"
+            !isActivityResumed && isVideoPlaying -> "bg_audio"
+            !isActivityResumed -> "paused"
+            else -> {
+                val path = runCatching { Uri.parse(currentPageUrl).path.orEmpty() }.getOrDefault("")
+                when {
+                    path.startsWith("/watch") -> "fg_watch"
+                    path.startsWith("/shorts") -> "fg_shorts"
+                    else -> "fg_browse"
+                }
+            }
+        }
+        return ThermalTelemetryLogger.ActivitySnapshot(
+            activity = act,
+            isPlaying = isVideoPlaying,
+            isForeground = fg,
+            isPip = pip,
+            videoEffect = cachedVideoEffect,
+            ambilightEnabled = cachedAlEnabled,
+            ambilightSaveMode = cachedAlSaveMode
+        )
+    }
+
     private fun syncNativeAdblockFlagFromPrefs() {
         val raw = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_APP_SETTINGS, null) ?: return
         runCatching {
-            val obj = JSONObject(raw)
-            if (obj.has("adblockEnabled")) {
-                RustBridge.nativeSetAdblockEnabled(obj.getBoolean("adblockEnabled"))
-            }
+            applyCachedSettingsFromJson(JSONObject(raw))
         }
     }
 
@@ -912,6 +1061,9 @@ class MainActivity : AppCompatActivity() {
         PlaybackService.onSetPlayingCallback = null
         PlaybackService.onSeekToCallback = null
         PlaybackService.onStoppedCallback = null
+        if (::thermalLogger.isInitialized) {
+            thermalLogger.stop()
+        }
         ioExecutor.shutdown()
         webView.destroy()
         super.onDestroy()
@@ -923,6 +1075,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setAdblockEnabled(enabled: Boolean) {
+            if (!isTrustedYouTubeOrigin()) return
             RustBridge.nativeSetAdblockEnabled(enabled)
         }
 
@@ -931,11 +1084,21 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setFilterListEnabled(listId: String, enabled: Boolean): String {
+            if (!isTrustedYouTubeOrigin()) return "error:untrusted_origin"
             return RustBridge.nativeSetListEnabled(listId, enabled)
         }
 
         @JavascriptInterface
+        fun addCustomFilterList(url: String, label: String): String =
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeAddCustomFilterList(url, label)
+
+        @JavascriptInterface
+        fun removeCustomFilterList(listId: String): String =
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeRemoveCustomFilterList(listId)
+
+        @JavascriptInterface
         fun updateFiltersNowAsync() {
+            if (!isTrustedYouTubeOrigin()) return
             ioExecutor.execute {
                 val resultJson = RustBridge.nativeUpdateFiltersNow()
                 val quoted = JSONObject.quote(resultJson)
@@ -959,29 +1122,28 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun saveAppSettingsJson(json: String) {
+            if (!isTrustedYouTubeOrigin()) return
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .edit()
                 .putString(KEY_APP_SETTINGS, json)
                 .apply()
             runCatching {
-                val obj = JSONObject(json)
-                if (obj.has("adblockEnabled")) {
-                    RustBridge.nativeSetAdblockEnabled(obj.getBoolean("adblockEnabled"))
-                }
+                applyCachedSettingsFromJson(JSONObject(json))
             }
+            thermalLogger.onStateUpdated("settings_change")
         }
 
         @JavascriptInterface
         fun saveVideoState(videoId: String, stateJson: String): String =
-            RustBridge.nativeSaveVideoState(videoId, stateJson)
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeSaveVideoState(videoId, stateJson)
 
         @JavascriptInterface
         fun loadVideoState(videoId: String): String =
-            RustBridge.nativeLoadVideoState(videoId)
+            if (!isTrustedYouTubeOrigin()) "" else RustBridge.nativeLoadVideoState(videoId)
 
         @JavascriptInterface
         fun saveDiagnosticReport(reportJson: String): String =
-            RustBridge.nativeSaveDiagnosticReport(reportJson)
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeSaveDiagnosticReport(reportJson)
 
         @JavascriptInterface
         fun reloadPage() {
@@ -991,7 +1153,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getNativeDiagnosticEvents(): String = diagnosticEventsJson()
+        fun getNativeDiagnosticEvents(): String =
+            if (!isTrustedYouTubeOrigin()) "[]" else diagnosticEventsJson()
 
         @JavascriptInterface
         fun enterPip(vw: Int, vh: Int, rotDeg: Int) {
@@ -1022,6 +1185,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun requestSleepAdmin() {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread { this@MainActivity.requestSleepAdmin() }
         }
 
@@ -1037,6 +1201,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openDefaultLinksSettings() {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 suppressAutoPipOnce = true
                 val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1094,6 +1259,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun triggerPauseToBackgroundPlay() {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 val pm = getSystemService(PowerManager::class.java)
                 if (!isActivityResumed || pm?.isInteractive != true) {
@@ -1127,6 +1293,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun shareText(title: String, url: String) {
+            if (!isTrustedYouTubeOrigin()) return
             val cleanUrl = url.trim()
             if (cleanUrl.isBlank()) return
             val cleanTitle = title.trim()
@@ -1151,17 +1318,20 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun saveYouTubeApiContext(json: String) {
+            if (!isTrustedYouTubeOrigin()) return
             YouTubeNotificationPoller.saveApiContext(this@MainActivity, json)
         }
 
         @JavascriptInterface
         fun setYouTubeNotiEnabled(enabled: Boolean) {
+            if (!isTrustedYouTubeOrigin()) return
             YouTubeNotificationPoller.setEnabled(this@MainActivity, enabled)
             YouTubeNotificationJobService.syncSchedule(this@MainActivity, enabled)
         }
 
         @JavascriptInterface
         fun checkYouTubeNotificationsNowAsync(forceLatest: Boolean) {
+            if (!isTrustedYouTubeOrigin()) return
             ioExecutor.execute {
                 val res = runCatching {
                     YouTubeNotificationPoller.checkNow(this@MainActivity, forceLatest)
@@ -1219,6 +1389,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun triggerSleepTimerStopAndLock() {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 mainHandler.removeCallbacks(sleepTimerRunnable)
                 executeSleepTimerExpiry()
@@ -1236,8 +1407,9 @@ class MainActivity : AppCompatActivity() {
             posMs: Long,
             durMs: Long
         ) {
+            val playToggled = (playing != isVideoPlaying)
             val metaOrStateChanged =
-                (playing != isVideoPlaying) || (title != currentTitle) || (author != currentAuthor)
+                playToggled || (title != currentTitle) || (author != currentAuthor)
             val pipChanged = metaOrStateChanged || (rotDeg != lastPipRotDeg)
             isVideoPlaying = playing
             currentTitle = title
@@ -1246,6 +1418,9 @@ class MainActivity : AppCompatActivity() {
             if (vh > 0) videoHeight = vh
             videoRotationDeg = rotDeg
             lastPipRotDeg = rotDeg
+            if (playToggled) {
+                thermalLogger.onStateUpdated("activity_change")
+            }
             runOnUiThread { syncKeepScreenOn() }
 
             val now = android.os.SystemClock.elapsedRealtime()

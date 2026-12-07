@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -108,6 +109,7 @@ object YouTubeNotificationPoller {
         }.getOrElse { JSONObject() }
         val apiKey = ctxJson.optString("apiKey").ifBlank { "" }
         if (apiKey.isBlank()) return "missing_api_key"
+        if (!Regex("^[A-Za-z0-9_-]{20,80}$").matches(apiKey)) return "invalid_api_key"
 
         val clientName = "WEB"
         val clientVersion = "2.20250101.00.00"
@@ -371,7 +373,8 @@ object YouTubeNotificationPoller {
     }
 
     private fun downloadBitmap(urlStr: String, maxDim: Int, circleCrop: Boolean): Bitmap? {
-        if (urlStr.isBlank()) return null
+        if (urlStr.isBlank() || !urlStr.startsWith("https://")) return null
+        val maxBytes = 2 * 1024 * 1024
         return runCatching {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
@@ -380,7 +383,20 @@ object YouTubeNotificationPoller {
             }
             val bytes = try {
                 if (conn.responseCode !in 200..299) return null
-                conn.inputStream.use { it.readBytes() }
+                if (conn.contentLengthLong > maxBytes) return null
+                conn.inputStream.use { input ->
+                    val buffer = ByteArray(8192)
+                    val out = ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        total += read
+                        if (total > maxBytes) return null
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }
             } finally {
                 conn.disconnect()
             }

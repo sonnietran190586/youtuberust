@@ -978,6 +978,7 @@
     const closeInfoMenu = () => {
       document.getElementById('__yr_info_menu')?.remove();
       document.getElementById('__yr_report_dialog')?.remove();
+      if (typeof syncNativeOverlayFlag === 'function') syncNativeOverlayFlag();
     };
 
     const openReportDialog = () => {
@@ -1022,22 +1023,51 @@
         actions.replaceChildren(makeButton(tr('Đóng','Close')));
         actions.firstChild.onclick=()=>overlay.remove();
       };
-      actions.append(cancel,save); card.append(title,hint,note,actions); overlay.appendChild(card); document.body.appendChild(overlay); note.focus();
+      actions.append(cancel,save); card.append(title,hint,note,actions); overlay.appendChild(card); (document.fullscreenElement || document.body).appendChild(overlay); syncNativeOverlayFlag(); note.focus();
     };
 
-    const openInfoMenu = () => {
+    const createRLogoSvg = () => {
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('viewBox', '68 62 124 132');
+      icon.setAttribute('width', '22');
+      icon.setAttribute('height', '22');
+      icon.setAttribute('fill', '#ffffff');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('fill', '#ffffff');
+      path.setAttribute(
+        'd',
+        'M88.8 69.6 L171.2 117.2 L171.2 138.8 L157.2 146.9 L138.4 136.1 L152.5 128.0 L107.3 101.9 L107.3 110.0 L88.8 99.3 Z M88.8 108.3 L107.3 119.0 L107.3 127.1 L171.2 164.0 L171.2 185.6 L88.8 138.0 Z M88.8 147.0 L122.2 166.3 L88.8 185.6 Z'
+      );
+      icon.appendChild(path);
+      icon.style.cssText = 'display:block;width:22px;height:22px;flex:0 0 22px;color:#ffffff;pointer-events:none;';
+      return icon;
+    };
+
+    const openInfoMenu = (anchorBtn) => {
       if (document.getElementById('__yr_info_menu')) {
         closeInfoMenu();
         return;
       }
-      const btn = document.getElementById('__yr_info_button');
+      const btn =
+        (anchorBtn instanceof Element ? anchorBtn : null) ||
+        document.getElementById('__yr_fs_info_btn') ||
+        document.getElementById('__yr_info_button');
       const rect = btn ? btn.getBoundingClientRect() : null;
       const menu = document.createElement('div');
       menu.id = '__yr_info_menu';
       menu.style.cssText = 'position:fixed;z-index:2147483645;min-width:216px;padding:6px;background:#202020;border:1px solid #444;border-radius:12px;box-shadow:0 8px 28px #0009;font:14px Roboto,system-ui,sans-serif;color:#fff;box-sizing:border-box';
-      const right = rect ? Math.max(8, Math.round(innerWidth - rect.right)) : 8;
-      const top = rect ? Math.min(innerHeight - 200, Math.round(rect.bottom + 4)) : 56;
-      menu.style.right = `${right}px`;
+      const menuWidth = 216;
+      const isLeftSide = Boolean(rect && (rect.left + rect.width / 2) < (innerWidth / 2));
+      if (isLeftSide) {
+        const left = Math.max(8, Math.min(innerWidth - menuWidth - 8, Math.round(rect.left)));
+        menu.style.left = `${left}px`;
+        menu.style.right = 'auto';
+      } else {
+        const right = rect ? Math.max(8, Math.min(innerWidth - menuWidth - 8, Math.round(innerWidth - rect.right))) : 8;
+        menu.style.right = `${right}px`;
+        menu.style.left = 'auto';
+      }
+      const top = rect ? Math.min(Math.max(8, innerHeight - 210), Math.round(rect.bottom + 6)) : 56;
       menu.style.top = `${Math.max(8, top)}px`;
       const row = (label, action) => {
         const item = document.createElement('button');
@@ -1054,19 +1084,86 @@
         else location.reload();
       });
       row(tr('Tùy chỉnh ứng dụng','App settings'), () => openSettingsSheet('home'));
-      document.body.appendChild(menu);
+      (document.fullscreenElement || document.body).appendChild(menu);
+      syncNativeOverlayFlag();
     };
 
     // Capture at window level so YouTube's topbar delegation cannot open its side panel.
     window.addEventListener('click', (event) => {
-      const target = event.target instanceof Element ? event.target.closest('#__yr_info_button') : null;
+      const target = event.target instanceof Element ? event.target.closest('#__yr_info_button, #__yr_fs_info_btn') : null;
       const menu = document.getElementById('__yr_info_menu');
       if (menu && event.target instanceof Node && !menu.contains(event.target) && !target) closeInfoMenu();
       if (!target) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      openInfoMenu();
+      openInfoMenu(target);
     }, true);
+
+    const syncFullscreenInfoButton = () => {
+      const btnId = '__yr_fs_info_btn';
+      const fsEl = document.fullscreenElement;
+      const isPip = document.documentElement.classList.contains('__yr-pip-mode');
+      let btn = document.getElementById(btnId);
+
+      if (!fsEl || isPip) {
+        if (btn) btn.remove();
+        return;
+      }
+
+      const topBar = fsEl.querySelector('.player-controls-top');
+      const host = topBar?.parentElement;
+      if (!topBar || !host) {
+        if (btn) btn.remove();
+        return;
+      }
+
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.id = btnId;
+        btn.type = 'button';
+        btn.className = 'icon-button';
+        btn.setAttribute('aria-label', tr('Công cụ YoutubeRust', 'YoutubeRust tools'));
+        btn.appendChild(createRLogoSvg());
+      }
+      if (btn.parentElement !== host) {
+        host.insertBefore(btn, topBar);
+      }
+
+      const csTop = getComputedStyle(topBar);
+      const topVal = csTop.top && csTop.top !== 'auto' ? csTop.top : `${topBar.offsetTop}px`;
+      const rightInset = parseFloat(csTop.right);
+      let leftPx = Number.isFinite(rightInset) ? Math.max(4, Math.round(rightInset)) : 8;
+      const topPx = parseFloat(topVal) || 0;
+      for (const sibling of host.children) {
+        if (sibling === btn || sibling === topBar) continue;
+        const sr = sibling.getBoundingClientRect();
+        if (sr.width > 0 && sr.height > 0 && sr.height < 80 && Math.abs(sr.top - topBar.getBoundingClientRect().top) < 28 && sr.left < 72) {
+          leftPx = Math.max(leftPx, Math.round(sr.right + 4));
+        }
+      }
+
+      btn.style.cssText = [
+        'position:absolute',
+        `top:${topVal}`,
+        `left:${leftPx}px`,
+        'width:48px',
+        'height:48px',
+        'margin:0',
+        'padding:0',
+        'border:0',
+        'border-radius:50%',
+        'background:transparent',
+        'color:#FFFFFF',
+        'display:inline-flex',
+        'align-items:center',
+        'justify-content:center',
+        'cursor:pointer',
+        'visibility:inherit',
+        'opacity:inherit',
+        'pointer-events:inherit',
+        `z-index:${Math.max(20, (parseInt(csTop.zIndex, 10) || 0) + 1)}`,
+      ].join(';');
+    };
 
     const syncTopbarInfoButton = () => {
       ensureUiStyles();
@@ -1113,20 +1210,7 @@
         btn.id = '__yr_info_button';
         btn.type = 'button';
         btn.setAttribute('aria-label', tr('Công cụ YoutubeRust','YoutubeRust tools'));
-        const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        icon.setAttribute('viewBox', '68 62 124 132');
-        icon.setAttribute('width', '22');
-        icon.setAttribute('height', '22');
-        icon.setAttribute('fill', '#ffffff');
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('fill', '#ffffff');
-        path.setAttribute(
-          'd',
-          'M88.8 69.6 L171.2 117.2 L171.2 138.8 L157.2 146.9 L138.4 136.1 L152.5 128.0 L107.3 101.9 L107.3 110.0 L88.8 99.3 Z M88.8 108.3 L107.3 119.0 L107.3 127.1 L171.2 164.0 L171.2 185.6 L88.8 138.0 Z M88.8 147.0 L122.2 166.3 L88.8 185.6 Z'
-        );
-        icon.appendChild(path);
-        icon.style.cssText = 'display:block;width:22px;height:22px;flex:0 0 22px;color:#ffffff;pointer-events:none;';
-        btn.appendChild(icon);
+        btn.appendChild(createRLogoSvg());
         btn.style.cssText = 'box-sizing:border-box;flex:0 0 40px;width:40px;min-width:40px;height:40px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;color:#fff;font:700 19px/1 Roboto,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;position:relative;z-index:2147483640;';
       }
       if (btn.parentElement !== host || btn !== host.lastElementChild) host.appendChild(btn);
@@ -1159,7 +1243,7 @@
       if (!(el instanceof Element)) return true;
       return Boolean(
         el.closest(
-          '#__yr_bottom_bar, #__yr_float_picker, #__yr_settings_backdrop, #__yr_picker_panel, #__yr_picker_highlight, #__yr_fs_bar, #__yr_player_actions'
+          '#__yr_bottom_bar, #__yr_float_picker, #__yr_settings_backdrop, #__yr_picker_panel, #__yr_picker_highlight, #__yr_fs_bar, #__yr_player_actions, #__yr_fs_info_btn, #__yr_info_menu, #__yr_report_dialog'
         )
       );
     };
@@ -2716,6 +2800,8 @@
       'ytm-menu-popup-renderer',
       'ytm-popup-container[opened]',
       'tp-yt-iron-dropdown[opened]',
+      '#__yr_info_menu',
+      '#__yr_report_dialog',
       '[role="dialog"]',
       '[role="menu"]',
     ].join(', ');
@@ -2745,12 +2831,13 @@
 
     const syncNativeOverlayFlag = (event) => {
       const hasSleep = Boolean(document.getElementById('__yr_sleep_sheet'));
+      const hasInfo = Boolean(document.getElementById('__yr_info_menu') || document.getElementById('__yr_report_dialog'));
       const eventTarget = event?.target instanceof Element ? event.target : null;
       const touchStartedInOverlay = Boolean(eventTarget?.closest(nativeOverlaySelector));
       const hasVisibleWebOverlay = Array.from(document.querySelectorAll(nativeOverlaySelector)).some(
         isVisibleWebOverlay
       );
-      const anyOpen = Boolean(settingsOpen || hasSleep || touchStartedInOverlay || hasVisibleWebOverlay);
+      const anyOpen = Boolean(settingsOpen || hasSleep || hasInfo || touchStartedInOverlay || hasVisibleWebOverlay);
       window.__yrWebOverlayOpen = anyOpen;
       if (anyOpen !== lastReportedOverlayOpen) {
         lastReportedOverlayOpen = anyOpen;
@@ -2761,10 +2848,14 @@
     };
 
     window.addEventListener('fullscreenchange', () => {
+      closeInfoMenu();
       syncBottomBar();
       syncFloatPicker();
+      syncFullscreenInfoButton();
+      setTimeout(syncFullscreenInfoButton, 180);
       syncNativeOverlayFlag();
     });
+    window.addEventListener('resize', syncFullscreenInfoButton);
     document.addEventListener('touchstart', syncNativeOverlayFlag, true);
     document.addEventListener('pointerdown', syncNativeOverlayFlag, true);
     document.addEventListener('touchend', syncNativeOverlayFlag, true);
@@ -2775,6 +2866,7 @@
       syncBottomBar();
       syncFloatPicker();
       syncTopbarInfoButton();
+      syncFullscreenInfoButton();
       attachMediaDiagnostics();
     }, 1500);
   } catch (e) {

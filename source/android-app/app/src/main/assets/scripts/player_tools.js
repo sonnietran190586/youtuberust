@@ -1337,10 +1337,16 @@
         return;
       }
 
+      const rightAnchor = topBar
+        .querySelector('yt-closed-captions-toggle-button, ytm-closed-captioning-button, .player-settings-icon')
+        ?.closest('yt-closed-captions-toggle-button, div');
+      const rightCluster = (rightAnchor && rightAnchor.parentElement) || topBar;
+
       if (!btn) {
         btn = document.createElement('button');
         btn.id = btnId;
         btn.type = 'button';
+        btn.className = 'icon-button';
         btn.setAttribute('aria-label', tr('Hẹn giờ ngủ', 'Sleep timer'));
         btn.onclick = (e) => {
           e.preventDefault();
@@ -1351,8 +1357,12 @@
       }
       btn.setAttribute('aria-label', tr('Hẹn giờ ngủ', 'Sleep timer'));
 
-      if (btn.parentElement !== topBar) {
-        topBar.insertBefore(btn, topBar.firstChild);
+      if (rightAnchor && rightAnchor.parentElement === rightCluster) {
+        if (btn.parentElement !== rightCluster || btn.nextElementSibling !== rightAnchor) {
+          rightCluster.insertBefore(btn, rightAnchor);
+        }
+      } else if (btn.parentElement !== rightCluster || btn !== rightCluster.firstElementChild) {
+        rightCluster.insertBefore(btn, rightCluster.firstChild);
       }
 
       const st = getSleepState();
@@ -1367,10 +1377,9 @@
 
       if (key !== lastSleepBtnKey) {
         lastSleepBtnKey = key;
-        // Inherit visibility, opacity, and pointer-events from .player-controls-top / #player-control-overlay
-        // so the Moon button fades in and hides in exact lockstep with CC and Gear buttons!
+        // Inherit visibility, opacity, and pointer-events inside the exact top-right cluster
         btn.style.cssText = [
-          'position:relative',
+          'position:static',
           'margin:0',
           'height:48px',
           isActive ? 'width:auto;padding:0 6px' : 'width:48px;padding:0',
@@ -1381,6 +1390,7 @@
           'align-items:center',
           'justify-content:center',
           'visibility:inherit',
+          'opacity:inherit',
           'pointer-events:inherit',
           'cursor:pointer',
           'flex-shrink:0',
@@ -1459,7 +1469,7 @@
       // 2. Controls auto-hide after 15s inactivity while playing
       const setBdAuto = document.getElementById('__yr_settings_backdrop');
       const isSettingsOpen = Boolean(setBdAuto && setBdAuto.style.display !== 'none');
-      if (window.__yrAutoHideControls15s !== false && !video.paused && !sleepSheetOpen && !isSettingsOpen) {
+      if (window.__yrAutoHideControls15s !== false && !video.paused && !sleepSheetOpen && !isSettingsOpen && !document.getElementById('__yr_info_menu')) {
         const overlay = getPlayerControlOverlay();
         const topCtrl = document.querySelector('.player-controls-top');
         const vis =
@@ -1585,37 +1595,44 @@
       if (!force && qualityManualOverrideVideoId === vid) return;
       if (!force && qualityAppliedVideoId === vid) return;
 
+      const pref = activeQualityPref();
+      const mp = document.getElementById('movie_player');
+
+      // In 'auto' mode, never force a fixed quality range on initial playback
+      // (setPlaybackQualityRange(x, x) flushes MSE and causes a ~1s video reload stall).
+      if (pref === 'auto') {
+        if (force && mp) {
+          try {
+            if (typeof mp.setPlaybackQualityRange === 'function') {
+              mp.setPlaybackQualityRange('tiny', 'highres');
+            }
+            if (typeof mp.setPlaybackQuality === 'function') {
+              mp.setPlaybackQuality('auto');
+            }
+          } catch (_) {}
+        }
+        qualityAppliedVideoId = vid;
+        qualityAutoDowngraded = false;
+        qualityStallTimes = [];
+        qualityVideoStartAt = Date.now();
+        return;
+      }
+
       const { video } = getPlayerElements();
-      // Never force bitrate changes before initial frames are playing (avoids black startup stalls)
       if (!force && (!video || video.paused || video.readyState < 3 || (Number(video.currentTime) || 0) < 1.2)) {
         return;
       }
 
-      const mp = document.getElementById('movie_player');
       if (!mp || typeof mp.getAvailableQualityLevels !== 'function') return;
       const levels = (mp.getAvailableQualityLevels() || []).filter((q) => q && q !== 'auto');
       if (!levels.length) return;
-
-      const pref = activeQualityPref();
-      let net = 'wifi';
-      try {
-        if (window.AndroidBridge && typeof window.AndroidBridge.getNetworkType === 'function') {
-          net = window.AndroidBridge.getNetworkType();
-        }
-      } catch (_) {}
-
-      let target = levels[0];
-      if (!force && pref === 'auto' && net === 'mobile') {
-        target = levels.find((q) => ['hd1080', 'hd720', 'large', 'medium'].includes(q)) || levels[0];
-      }
-
+      const topLevel = levels[0];
       try {
         if (typeof mp.setPlaybackQualityRange === 'function') {
-          mp.setPlaybackQualityRange(target, target);
+          mp.setPlaybackQualityRange(topLevel, topLevel);
         }
-        // Only flush/switch immediately in 'highest' lock mode or explicit user pref change
-        if ((force || pref === 'highest') && typeof mp.setPlaybackQuality === 'function') {
-          mp.setPlaybackQuality(target);
+        if (typeof mp.setPlaybackQuality === 'function') {
+          mp.setPlaybackQuality(topLevel);
         }
         qualityAppliedVideoId = vid;
         qualityAutoDowngraded = false;

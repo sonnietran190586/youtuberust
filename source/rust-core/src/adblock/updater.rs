@@ -135,6 +135,8 @@ pub fn spawn_auto_updater(
     filters_dir: std::path::PathBuf,
 ) {
     runtime.spawn(async move {
+        // Let WebView cold-start page load & JS parse finish first without CPU/I/O contention.
+        tokio::time::sleep(Duration::from_secs(4)).await;
         let dir_for_disk = filters_dir.clone();
         let enabled_snap = state.enabled_lists_snapshot();
         let custom_snap = state.custom_lists_snapshot();
@@ -159,6 +161,8 @@ pub fn spawn_auto_updater(
         };
 
         if initial_stale {
+            // Delay network filter downloads so they never compete with initial YouTube playback.
+            tokio::time::sleep(Duration::from_secs(20)).await;
             if let Err(err) = update_filters_now(&state, &filters_dir).await {
                 state.set_last_error(Some(err));
             }

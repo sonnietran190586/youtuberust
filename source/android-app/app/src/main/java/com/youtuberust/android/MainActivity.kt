@@ -398,7 +398,7 @@ class MainActivity : AppCompatActivity() {
                 lastCosmeticKey = ""
                 injectRustCosmeticCss(webView, webView.url ?: currentPageUrl)
             }
-        }, 2500L)
+        }, 4800L)
 
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.isAppearanceLightStatusBars = false
@@ -505,6 +505,7 @@ class MainActivity : AppCompatActivity() {
             loadWithOverviewMode = true
             allowFileAccess = false
             allowContentAccess = false
+            cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = userAgentString.replace("; wv", "")
         }
@@ -595,7 +596,7 @@ class MainActivity : AppCompatActivity() {
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
                 }
-                injectAllScripts(view, url)
+                injectEarlyScripts(view, url)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -637,7 +638,7 @@ class MainActivity : AppCompatActivity() {
                         hideErrorOverlay()
                     }
                 }
-                injectAllScripts(view, url)
+                injectDeferredScripts(view, url)
                 thermalLogger.onStateUpdated("activity_change")
             }
         }
@@ -710,7 +711,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun injectAllScripts(view: WebView?, url: String?) {
+    private fun injectEarlyScripts(view: WebView?, url: String?) {
         val wv = view ?: return
         val u = url ?: return
         if (RustBridge.nativeIsGoogleAuthUrl(u)) return
@@ -723,11 +724,41 @@ class MainActivity : AppCompatActivity() {
             null
         )
         wv.evaluateJavascript(scriptAdblockCleaner, null)
-        injectRustCosmeticCss(wv, u)
-        wv.evaluateJavascript(scriptSponsorBlock, null)
-        wv.evaluateJavascript(scriptAmbilight, null)
-        wv.evaluateJavascript(scriptPlayerTools, null)
-        wv.evaluateJavascript(scriptAppUi, null)
+    }
+
+    private fun injectDeferredScripts(view: WebView?, url: String?) {
+        val wv = view ?: return
+        val u = url ?: return
+        if (RustBridge.nativeIsGoogleAuthUrl(u)) return
+        if (!isYouTubeHostUrl(u)) return
+
+        val isBg = !isActivityResumed || isEffectivelyInPipMode()
+        wv.evaluateJavascript("Boolean(window.__yrDeferredScriptsInstalled)") { installed ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            if (installed != "true") {
+                wv.evaluateJavascript("window.__yrDeferredScriptsInstalled = true;", null)
+                wv.evaluateJavascript(scriptBackgroundPlay, null)
+                wv.evaluateJavascript(
+                    "window.__yrSetBackgroundState && window.__yrSetBackgroundState($isBg);",
+                    null
+                )
+                wv.evaluateJavascript(scriptAdblockCleaner, null)
+                wv.evaluateJavascript(scriptSponsorBlock, null)
+                wv.evaluateJavascript(scriptPlayerTools, null)
+                wv.evaluateJavascript(scriptAppUi, null)
+                wv.postDelayed({
+                    if (!isFinishing && !isDestroyed) {
+                        wv.evaluateJavascript(scriptAmbilight, null)
+                    }
+                }, 350L)
+            } else {
+                wv.evaluateJavascript(
+                    "window.__yrSetBackgroundState && window.__yrSetBackgroundState($isBg);",
+                    null
+                )
+            }
+            injectRustCosmeticCss(wv, u)
+        }
     }
 
     private fun setWebVideoPlaying(play: Boolean) {
@@ -1040,11 +1071,15 @@ class MainActivity : AppCompatActivity() {
     private fun performHardReload() {
         lastCosmeticKey = ""
         hideErrorOverlay()
-        val target = webView.url?.takeIf { isYouTubeHostUrl(it) } ?: lastFailedMainFrameUrl ?: currentPageUrl
+        val currentUrl = webView.url
+        val target = currentUrl?.takeIf { isYouTubeHostUrl(it) } ?: lastFailedMainFrameUrl ?: currentPageUrl
         recordDiagnosticEvent("webview:hard-reload", Uri.parse(target).path.orEmpty())
         Toast.makeText(this, AppLang.t(this, "Đang tải lại trang…", "Reloading page…"), Toast.LENGTH_SHORT).show()
-        webView.clearCache(true)
-        webView.loadUrl(target, mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache"))
+        if (isYouTubeHostUrl(currentUrl)) {
+            webView.reload()
+        } else {
+            webView.loadUrl(target)
+        }
     }
 
     private fun buildErrorOverlay(): LinearLayout {

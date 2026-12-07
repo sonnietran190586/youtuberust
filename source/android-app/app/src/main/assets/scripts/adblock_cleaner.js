@@ -281,20 +281,28 @@
       }, 150);
     };
 
-    const startDomWatcher = () => {
+    let domWatcherStarted = false;
+    const attachMutationWatcher = () => {
+      if (domWatcherStarted) return;
+      const target = document.documentElement;
+      if (!target) return;
+      domWatcherStarted = true;
       syncBaseStyle();
       skipActiveVideoAd();
-      const target = document.documentElement;
-      if (target) {
-        const observer = new MutationObserver(scheduleSweep);
-        observer.observe(target, { childList: true, subtree: true });
-      }
+      const observer = new MutationObserver(scheduleSweep);
+      observer.observe(target, { childList: true, subtree: true });
     };
 
-    if (document.documentElement) {
-      startDomWatcher();
+    if (document.head || document.documentElement) {
+      syncBaseStyle();
     } else {
-      window.addEventListener('DOMContentLoaded', startDomWatcher, { once: true });
+      window.addEventListener('DOMContentLoaded', syncBaseStyle, { once: true });
+    }
+
+    if (document.readyState !== 'loading') {
+      attachMutationWatcher();
+    } else {
+      window.addEventListener('DOMContentLoaded', attachMutationWatcher, { once: true });
     }
   } catch (e) {
     console.error('[YoutubeRust adblock]', e);

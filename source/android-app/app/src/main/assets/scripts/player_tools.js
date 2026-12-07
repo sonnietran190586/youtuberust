@@ -1584,17 +1584,38 @@
       if (!vid) return;
       if (!force && qualityManualOverrideVideoId === vid) return;
       if (!force && qualityAppliedVideoId === vid) return;
+
+      const { video } = getPlayerElements();
+      // Never force bitrate changes before initial frames are playing (avoids black startup stalls)
+      if (!force && (!video || video.paused || video.readyState < 3 || (Number(video.currentTime) || 0) < 1.2)) {
+        return;
+      }
+
       const mp = document.getElementById('movie_player');
       if (!mp || typeof mp.getAvailableQualityLevels !== 'function') return;
       const levels = (mp.getAvailableQualityLevels() || []).filter((q) => q && q !== 'auto');
       if (!levels.length) return;
-      const topLevel = levels[0];
+
+      const pref = activeQualityPref();
+      let net = 'wifi';
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.getNetworkType === 'function') {
+          net = window.AndroidBridge.getNetworkType();
+        }
+      } catch (_) {}
+
+      let target = levels[0];
+      if (!force && pref === 'auto' && net === 'mobile') {
+        target = levels.find((q) => ['hd1080', 'hd720', 'large', 'medium'].includes(q)) || levels[0];
+      }
+
       try {
         if (typeof mp.setPlaybackQualityRange === 'function') {
-          mp.setPlaybackQualityRange(topLevel, topLevel);
+          mp.setPlaybackQualityRange(target, target);
         }
-        if (typeof mp.setPlaybackQuality === 'function') {
-          mp.setPlaybackQuality(topLevel);
+        // Only flush/switch immediately in 'highest' lock mode or explicit user pref change
+        if ((force || pref === 'highest') && typeof mp.setPlaybackQuality === 'function') {
+          mp.setPlaybackQuality(target);
         }
         qualityAppliedVideoId = vid;
         qualityAutoDowngraded = false;

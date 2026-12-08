@@ -10,19 +10,15 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.support.v4.media.MediaMetadataCompat
-import android.support.v4.media.session.MediaSessionCompat
-import android.support.v4.media.session.PlaybackStateCompat
-import androidx.appcompat.content.res.AppCompatResources
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
-import androidx.media.app.NotificationCompat.MediaStyle
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -39,6 +35,8 @@ class PlaybackService : Service() {
         const val ACTION_PLAY = "com.youtuberust.android.ACTION_PLAY"
         const val ACTION_PAUSE = "com.youtuberust.android.ACTION_PAUSE"
         const val ACTION_STOP = "com.youtuberust.android.ACTION_STOP"
+        const val ACTION_SEEK_BACK = "com.youtuberust.android.ACTION_SEEK_BACK"
+        const val ACTION_SEEK_FWD = "com.youtuberust.android.ACTION_SEEK_FWD"
         const val EXTRA_PLAYING = "playing"
         const val EXTRA_TITLE = "title"
         const val EXTRA_AUTHOR = "author"
@@ -84,9 +82,7 @@ class PlaybackService : Service() {
         }
     }
 
-    private lateinit var mediaSession: MediaSessionCompat
     private var wakeLock: PowerManager.WakeLock? = null
-    private var launcherBitmap: Bitmap? = null
     private var contentPendingIntent: PendingIntent? = null
     private var currentTitle = "YoutubeRust"
     private var currentAuthor = "YouTube"
@@ -109,16 +105,6 @@ class PlaybackService : Service() {
         super.onCreate()
         createChannel()
 
-        launcherBitmap = runCatching {
-            val d = AppCompatResources.getDrawable(this, R.mipmap.ic_launcher) ?: return@runCatching null
-            val size = 192
-            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            d.setBounds(0, 0, size, size)
-            d.draw(canvas)
-            bmp
-        }.getOrNull()
-
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -128,34 +114,6 @@ class PlaybackService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        mediaSession = MediaSessionCompat(this, "YoutubeRustSession").apply {
-            contentPendingIntent?.let { setSessionActivity(it) }
-            setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() {
-                    isPlaying = true
-                    refreshSessionAndNotification()
-                    onSetPlayingCallback?.invoke(true)
-                }
-
-                override fun onPause() {
-                    isPlaying = false
-                    refreshSessionAndNotification()
-                    onSetPlayingCallback?.invoke(false)
-                }
-
-                override fun onStop() {
-                    stopPlaybackAndService()
-                }
-
-                override fun onSeekTo(pos: Long) {
-                    positionMs = pos.coerceAtLeast(0L)
-                    refreshSessionAndNotification()
-                    onSeekToCallback?.invoke(positionMs)
-                }
-            })
-            isActive = true
-        }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "YoutubeRust::MediaWakeLock").apply {
@@ -177,6 +135,15 @@ class PlaybackService : Service() {
                 stopPlaybackAndService()
                 return START_NOT_STICKY
             }
+            ACTION_SEEK_BACK -> {
+                positionMs = (positionMs - 10_000L).coerceAtLeast(0L)
+                onSeekToCallback?.invoke(positionMs)
+            }
+            ACTION_SEEK_FWD -> {
+                val next = positionMs + 10_000L
+                positionMs = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
+                onSeekToCallback?.invoke(positionMs)
+            }
             ACTION_UPDATE -> {
                 isPlaying = intent.getBooleanExtra(EXTRA_PLAYING, false)
                 currentTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "YoutubeRust"
@@ -190,7 +157,6 @@ class PlaybackService : Service() {
         }
 
         syncWakeLock()
-        updateMediaSession()
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -202,7 +168,6 @@ class PlaybackService : Service() {
 
     private fun refreshSessionAndNotification() {
         syncWakeLock()
-        updateMediaSession()
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIFICATION_ID, buildNotification())
     }
@@ -226,93 +191,81 @@ class PlaybackService : Service() {
         if (wakeLock?.isHeld == true) {
             wakeLock?.release()
         }
-        mediaSession.isActive = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun updateMediaSession() {
-        val state = PlaybackStateCompat.Builder()
-            .setActions(
-                PlaybackStateCompat.ACTION_PLAY or
-                    PlaybackStateCompat.ACTION_PAUSE or
-                    PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                    PlaybackStateCompat.ACTION_STOP or
-                    PlaybackStateCompat.ACTION_SEEK_TO
-            )
-            .setState(
-                if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-                positionMs.coerceAtLeast(0L),
-                if (isPlaying) 1.0f else 0.0f
-            )
-            .build()
-        mediaSession.setPlaybackState(state)
-
-        val metaBuilder = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentAuthor)
-            .putLong(
-                MediaMetadataCompat.METADATA_KEY_DURATION,
-                if (durationMs > 0L) durationMs else -1L
-            )
-        val artwork = currentArtworkBitmap ?: launcherBitmap
-        artwork?.let { bmp ->
-            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
-            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, bmp)
+    private fun serviceActionPi(action: String, reqCode: Int): PendingIntent {
+        val intent = Intent(this, PlaybackService::class.java).apply {
+            this.action = action
         }
-        mediaSession.setMetadata(metaBuilder.build())
+        return PendingIntent.getService(
+            this,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun buildNotification(): Notification {
         val toggleAction = if (isPlaying) ACTION_PAUSE else ACTION_PLAY
         val toggleReqCode = if (isPlaying) 202 else 201
-        val toggleIntent = Intent(this, PlaybackService::class.java).apply {
-            action = toggleAction
-        }
-        val togglePi = PendingIntent.getService(
-            this,
-            toggleReqCode,
-            toggleIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val togglePi = serviceActionPi(toggleAction, toggleReqCode)
+        val stopPi = serviceActionPi(ACTION_STOP, 203)
+        val seekBackPi = serviceActionPi(ACTION_SEEK_BACK, 204)
+        val seekFwdPi = serviceActionPi(ACTION_SEEK_FWD, 205)
 
-        val stopIntent = Intent(this, PlaybackService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPi = PendingIntent.getService(
-            this,
-            203,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val toggleBlackIcon = if (isPlaying) R.drawable.ic_noti_pause_black else R.drawable.ic_noti_play_black
+        val thumb = currentArtworkBitmap
 
-        val actionIcon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
-        val actionLabel = if (isPlaying) {
-            AppLang.t(this, "Tạm dừng", "Pause")
-        } else {
-            AppLang.t(this, "Phát", "Play")
+        val compactViews = RemoteViews(packageName, R.layout.notification_player_compact).apply {
+            setTextViewText(R.id.tv_player_title, currentTitle)
+            setTextViewText(R.id.tv_player_author, currentAuthor)
+            if (thumb != null) {
+                setViewVisibility(R.id.iv_player_bg, View.VISIBLE)
+                setImageViewBitmap(R.id.iv_player_bg, thumb)
+                setViewVisibility(R.id.iv_player_logo_fallback, View.GONE)
+            } else {
+                setViewVisibility(R.id.iv_player_bg, View.GONE)
+                setViewVisibility(R.id.iv_player_logo_fallback, View.VISIBLE)
+            }
+            setImageViewResource(R.id.btn_player_toggle, toggleBlackIcon)
+            setOnClickPendingIntent(R.id.btn_player_toggle, togglePi)
+            setOnClickPendingIntent(R.id.btn_player_close, stopPi)
         }
-        val closeLabel = AppLang.t(this, "Đóng", "Close")
 
-        val artwork = currentArtworkBitmap ?: launcherBitmap
+        val expandedViews = RemoteViews(packageName, R.layout.notification_player_expanded).apply {
+            setTextViewText(R.id.tv_player_title, currentTitle)
+            setTextViewText(R.id.tv_player_author, currentAuthor)
+            if (thumb != null) {
+                setViewVisibility(R.id.iv_player_bg, View.VISIBLE)
+                setImageViewBitmap(R.id.iv_player_bg, thumb)
+                setViewVisibility(R.id.iv_player_logo_fallback, View.GONE)
+            } else {
+                setViewVisibility(R.id.iv_player_bg, View.GONE)
+                setViewVisibility(R.id.iv_player_logo_fallback, View.VISIBLE)
+            }
+            setImageViewResource(R.id.btn_player_toggle, toggleBlackIcon)
+            setOnClickPendingIntent(R.id.btn_player_back, seekBackPi)
+            setOnClickPendingIntent(R.id.btn_player_toggle, togglePi)
+            setOnClickPendingIntent(R.id.btn_player_fwd, seekFwdPi)
+            setOnClickPendingIntent(R.id.btn_player_close, stopPi)
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setLargeIcon(artwork)
+            .setColor(0xFFF25C22.toInt())
             .setContentTitle(currentTitle)
             .setContentText(currentAuthor)
             .setContentIntent(contentPendingIntent)
+            .setCustomContentView(compactViews)
+            .setCustomBigContentView(expandedViews)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setOngoing(isPlaying)
-            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(actionIcon, actionLabel, togglePi)
-            .addAction(R.drawable.ic_close, closeLabel, stopPi)
-            .setStyle(
-                MediaStyle()
-                    .setMediaSession(mediaSession.sessionToken)
-                    .setShowActionsInCompactView(0, 1)
-            )
             .build()
     }
 
@@ -371,7 +324,7 @@ class PlaybackService : Service() {
                     cachedArtworkBitmap = bmp
                     currentArtworkBitmap = bmp
                     refreshSessionAndNotification()
-                    if (prev != null && prev !== bmp && prev !== launcherBitmap) {
+                    if (prev != null && prev !== bmp) {
                         prev.recycle()
                     }
                 } else {
@@ -449,8 +402,8 @@ class PlaybackService : Service() {
             } else {
                 decoded
             }
-            val maxDim = 640
-            if (cropped.width > maxDim || cropped.height > maxDim) {
+            val maxDim = 512
+            val scaled = if (cropped.width > maxDim || cropped.height > maxDim) {
                 val ratio = min(maxDim.toFloat() / cropped.width, maxDim.toFloat() / cropped.height)
                 val tw = (cropped.width * ratio).roundToInt().coerceAtLeast(1)
                 val th = (cropped.height * ratio).roundToInt().coerceAtLeast(1)
@@ -460,6 +413,14 @@ class PlaybackService : Service() {
             } else {
                 cropped
             }
+            if (scaled.config != Bitmap.Config.RGB_565) {
+                val compact = scaled.copy(Bitmap.Config.RGB_565, false)
+                if (compact != null) {
+                    if (compact !== scaled) scaled.recycle()
+                    return compact
+                }
+            }
+            scaled
         }.getOrNull()
     }
 
@@ -470,7 +431,6 @@ class PlaybackService : Service() {
         if (wakeLock?.isHeld == true) {
             wakeLock?.release()
         }
-        mediaSession.release()
         super.onDestroy()
     }
 

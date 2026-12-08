@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/sonnietran190586/youtuberust/releases/latest">
-    <img src="https://img.shields.io/badge/Download-APK%20v1.0.0-F25C22?style=for-the-badge&logo=android&logoColor=white" alt="Download APK v1.0.0" />
+    <img src="https://img.shields.io/badge/Download-APK%20v1.0.1-F25C22?style=for-the-badge&logo=android&logoColor=white" alt="Download APK v1.0.1" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(arm64--v8a)-18181B?style=for-the-badge" alt="Android 8.0+ arm64-v8a" />
   <img src="https://img.shields.io/badge/Core-Rust%20%2B%20JNI-B7410E?style=for-the-badge&logo=rust&logoColor=white" alt="Rust + JNI" />
@@ -36,7 +36,7 @@ YoutubeRust pairs Android's lightweight WebView with a **native Rust engine (`so
 ## Download & Install
 
 1. Open the [**Latest Release**](https://github.com/sonnietran190586/youtuberust/releases/latest) page on GitHub.
-2. Download **`YoutubeRust-v1.0.0.apk`** (Android 8.0+ / `arm64-v8a`).
+2. Download **`YoutubeRust-v1.0.1.apk`** (Android 8.0+ / `arm64-v8a`).
 3. Tap the APK to install (enable **Install from unknown sources** if prompted).
 
 ---
@@ -72,4 +72,4 @@ cd ../..
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Build
 ```
 
-Output APK: `source/android-app/app/build/outputs/apk/debug/YoutubeRust-v1.0.0-debug.apk`
+Output APK: `source/android-app/app/build/outputs/apk/debug/YoutubeRust-v1.0.1-debug.apk`

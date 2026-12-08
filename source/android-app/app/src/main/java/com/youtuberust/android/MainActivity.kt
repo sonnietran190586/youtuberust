@@ -115,6 +115,12 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var currentAuthor: String = "YouTube"
 
+    @Volatile
+    private var currentVideoId: String = ""
+
+    @Volatile
+    private var currentThumbUrl: String = ""
+
     private var isLandscapeFullscreen: Boolean = false
     @Volatile
     private var fullscreenVideoTopPx: Int = -1
@@ -1899,15 +1905,19 @@ class MainActivity : AppCompatActivity() {
             vh: Int,
             rotDeg: Int,
             posMs: Long,
-            durMs: Long
+            durMs: Long,
+            videoId: String = "",
+            thumbUrl: String = ""
         ) {
             val playToggled = (playing != isVideoPlaying)
             val metaOrStateChanged =
-                playToggled || (title != currentTitle) || (author != currentAuthor)
+                playToggled || (title != currentTitle) || (author != currentAuthor) || (videoId != currentVideoId)
             val pipChanged = metaOrStateChanged || (rotDeg != lastPipRotDeg)
             isVideoPlaying = playing
             currentTitle = title
             currentAuthor = author
+            currentVideoId = videoId
+            currentThumbUrl = thumbUrl
             if (vw > 0) videoWidth = vw
             if (vh > 0) videoHeight = vh
             videoRotationDeg = rotDeg
@@ -1933,7 +1943,9 @@ class MainActivity : AppCompatActivity() {
                         title,
                         author,
                         posMs,
-                        durMs
+                        durMs,
+                        videoId,
+                        thumbUrl
                     )
                 }
             }

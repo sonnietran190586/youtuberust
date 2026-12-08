@@ -1097,7 +1097,24 @@
         .replace(/ - YouTube$/i, '')
         .trim();
       const author = (authorEl && authorEl.textContent ? authorEl.textContent : 'YouTube').trim();
-      window.AndroidBridge.onPlaybackStateChanged(playing, title, author, vw, vh, rotationDeg, posMs, durMs);
+      const videoId = getVideoId() || '';
+      let thumbUrl = '';
+      try {
+        const arts = navigator.mediaSession?.metadata?.artwork;
+        if (Array.isArray(arts) && arts.length) {
+          let bestW = -1;
+          for (const item of arts) {
+            const src = typeof item?.src === 'string' ? item.src : '';
+            if (!src.startsWith('https://')) continue;
+            const w = parseInt(String(item.sizes || '').split('x')[0], 10) || 0;
+            if (w >= bestW) {
+              bestW = w;
+              thumbUrl = src;
+            }
+          }
+        }
+      } catch (_) {}
+      window.AndroidBridge.onPlaybackStateChanged(playing, title, author, vw, vh, rotationDeg, posMs, durMs, videoId, thumbUrl);
     };
 
     const bindVideoEvents = () => {

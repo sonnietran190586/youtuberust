@@ -9,9 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -19,6 +23,12 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 class PlaybackService : Service() {
 
@@ -34,6 +44,8 @@ class PlaybackService : Service() {
         const val EXTRA_AUTHOR = "author"
         const val EXTRA_POS_MS = "pos_ms"
         const val EXTRA_DUR_MS = "dur_ms"
+        const val EXTRA_VIDEO_ID = "video_id"
+        const val EXTRA_THUMB_URL = "thumb_url"
 
         @Volatile
         var onSetPlayingCallback: ((Boolean) -> Unit)? = null
@@ -50,7 +62,9 @@ class PlaybackService : Service() {
             title: String,
             author: String,
             posMs: Long = 0L,
-            durMs: Long = 0L
+            durMs: Long = 0L,
+            videoId: String = "",
+            thumbUrl: String = ""
         ) {
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_UPDATE
@@ -59,6 +73,8 @@ class PlaybackService : Service() {
                 putExtra(EXTRA_AUTHOR, author)
                 putExtra(EXTRA_POS_MS, posMs)
                 putExtra(EXTRA_DUR_MS, durMs)
+                putExtra(EXTRA_VIDEO_ID, videoId)
+                putExtra(EXTRA_THUMB_URL, thumbUrl)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -77,6 +93,17 @@ class PlaybackService : Service() {
     private var isPlaying = false
     private var positionMs = 0L
     private var durationMs = 0L
+    private var currentVideoId = ""
+    private var currentThumbUrl = ""
+    @Volatile
+    private var currentArtworkKey = ""
+    private var cachedArtworkKey = ""
+    private var cachedArtworkBitmap: Bitmap? = null
+    private var currentArtworkBitmap: Bitmap? = null
+    private val artworkExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var isServiceDestroyed = false
 
     override fun onCreate() {
         super.onCreate()
@@ -156,6 +183,9 @@ class PlaybackService : Service() {
                 currentAuthor = intent.getStringExtra(EXTRA_AUTHOR)?.takeIf { it.isNotBlank() } ?: "YouTube"
                 positionMs = intent.getLongExtra(EXTRA_POS_MS, positionMs).coerceAtLeast(0L)
                 durationMs = intent.getLongExtra(EXTRA_DUR_MS, durationMs).coerceAtLeast(0L)
+                currentVideoId = intent.getStringExtra(EXTRA_VIDEO_ID)?.trim().orEmpty()
+                currentThumbUrl = intent.getStringExtra(EXTRA_THUMB_URL)?.trim().orEmpty()
+                requestArtworkIfNeeded()
             }
         }
 
@@ -225,7 +255,8 @@ class PlaybackService : Service() {
                 MediaMetadataCompat.METADATA_KEY_DURATION,
                 if (durationMs > 0L) durationMs else -1L
             )
-        launcherBitmap?.let { bmp ->
+        val artwork = currentArtworkBitmap ?: launcherBitmap
+        artwork?.let { bmp ->
             metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
             metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, bmp)
         }
@@ -263,9 +294,10 @@ class PlaybackService : Service() {
         }
         val closeLabel = AppLang.t(this, "Đóng", "Close")
 
+        val artwork = currentArtworkBitmap ?: launcherBitmap
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setLargeIcon(launcherBitmap)
+            .setLargeIcon(artwork)
             .setContentTitle(currentTitle)
             .setContentText(currentAuthor)
             .setContentIntent(contentPendingIntent)
@@ -306,7 +338,135 @@ class PlaybackService : Service() {
         }
     }
 
+    private fun requestArtworkIfNeeded() {
+        val artworkKey = currentVideoId.ifBlank { currentThumbUrl }
+        if (artworkKey.isBlank()) {
+            currentArtworkKey = ""
+            currentArtworkBitmap = null
+            return
+        }
+        if (artworkKey == cachedArtworkKey && cachedArtworkBitmap != null) {
+            currentArtworkKey = artworkKey
+            currentArtworkBitmap = cachedArtworkBitmap
+            return
+        }
+        if (artworkKey == currentArtworkKey) {
+            return
+        }
+        currentArtworkKey = artworkKey
+        currentArtworkBitmap = null
+        val vid = currentVideoId
+        val thumb = currentThumbUrl
+        artworkExecutor.execute {
+            val bmp = fetchVideoThumbnailBitmap(vid, thumb)
+            if (bmp == null || isServiceDestroyed) return@execute
+            mainHandler.post {
+                if (isServiceDestroyed) {
+                    bmp.recycle()
+                    return@post
+                }
+                if (artworkKey == currentArtworkKey) {
+                    val prev = cachedArtworkBitmap
+                    cachedArtworkKey = artworkKey
+                    cachedArtworkBitmap = bmp
+                    currentArtworkBitmap = bmp
+                    refreshSessionAndNotification()
+                    if (prev != null && prev !== bmp && prev !== launcherBitmap) {
+                        prev.recycle()
+                    }
+                } else {
+                    bmp.recycle()
+                }
+            }
+        }
+    }
+
+    private fun isTrustedThumbUrl(urlStr: String): Boolean {
+        if (!urlStr.startsWith("https://")) return false
+        val host = runCatching { Uri.parse(urlStr).host?.lowercase() }.getOrNull() ?: return false
+        return host == "i.ytimg.com" ||
+            host == "i9.ytimg.com" ||
+            host.endsWith(".ytimg.com") ||
+            host == "yt3.ggpht.com" ||
+            host == "yt3.googleusercontent.com"
+    }
+
+    private fun fetchVideoThumbnailBitmap(videoId: String, thumbUrl: String): Bitmap? {
+        val candidates = ArrayList<Pair<String, Boolean>>()
+        val validVid = Regex("^[A-Za-z0-9_-]{6,20}$").matches(videoId)
+        if (validVid) {
+            candidates.add("https://i.ytimg.com/vi/$videoId/maxresdefault.jpg" to false)
+            candidates.add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg" to false)
+            candidates.add("https://i.ytimg.com/vi/$videoId/hqdefault.jpg" to true)
+        }
+        if (isTrustedThumbUrl(thumbUrl)) {
+            candidates.add(thumbUrl to false)
+        }
+        for ((urlStr, cropHqBars) in candidates) {
+            val bmp = downloadThumbBitmap(urlStr, cropHqBars)
+            if (bmp != null) return bmp
+        }
+        return null
+    }
+
+    private fun downloadThumbBitmap(urlStr: String, cropHqBars: Boolean): Bitmap? {
+        if (!isTrustedThumbUrl(urlStr)) return null
+        val maxBytes = 2 * 1024 * 1024
+        return runCatching {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                instanceFollowRedirects = true
+            }
+            val bytes = try {
+                if (conn.responseCode !in 200..299) return null
+                if (conn.contentLengthLong > maxBytes) return null
+                conn.inputStream.use { input ->
+                    val buffer = ByteArray(8192)
+                    val out = ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        total += read
+                        if (total > maxBytes) return null
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }
+            } finally {
+                conn.disconnect()
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            if (decoded.width <= 120 || decoded.height <= 90) {
+                decoded.recycle()
+                return null
+            }
+            val cropped = if (cropHqBars && decoded.width == 480 && decoded.height == 360) {
+                Bitmap.createBitmap(decoded, 0, 45, 480, 270).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            val maxDim = 640
+            if (cropped.width > maxDim || cropped.height > maxDim) {
+                val ratio = min(maxDim.toFloat() / cropped.width, maxDim.toFloat() / cropped.height)
+                val tw = (cropped.width * ratio).roundToInt().coerceAtLeast(1)
+                val th = (cropped.height * ratio).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(cropped, tw, th, true).also {
+                    if (it !== cropped) cropped.recycle()
+                }
+            } else {
+                cropped
+            }
+        }.getOrNull()
+    }
+
     override fun onDestroy() {
+        isServiceDestroyed = true
+        artworkExecutor.shutdownNow()
+        mainHandler.removeCallbacksAndMessages(null)
         if (wakeLock?.isHeld == true) {
             wakeLock?.release()
         }

@@ -13,15 +13,23 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -242,11 +250,63 @@ object YouTubeNotificationPoller {
                 if (large != null) {
                     builder.setLargeIcon(large)
                 }
-                if (videoBmp != null) {
+                if (avatarBmp != null) {
+                    val channelKey = displayTitle.lowercase(Locale.ROOT)
+                        .replace(Regex("[^a-z0-9]+"), "_")
+                        .trim('_')
+                        .take(28)
+                        .ifBlank { (item.id.hashCode() and 0x7FFF).toString() }
+                    val shortcutId = "yr_ch_$channelKey"
+                    val avatarIcon = IconCompat.createWithBitmap(avatarBmp)
+                    val senderPerson = Person.Builder()
+                        .setName(displayTitle)
+                        .setKey(shortcutId)
+                        .setIcon(avatarIcon)
+                        .build()
+
+                    val shortcutIntent = Intent(context, MainActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        data = Uri.parse(item.targetUrl)
+                    }
+                    val shortcut = ShortcutInfoCompat.Builder(context, shortcutId)
+                        .setLongLived(true)
+                        .setPerson(senderPerson)
+                        .setShortLabel(displayTitle.take(40))
+                        .setIcon(avatarIcon)
+                        .setIntent(shortcutIntent)
+                        .build()
+                    runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut) }
+
+                    val nowMs = System.currentTimeMillis()
+                    val messagingStyle = NotificationCompat.MessagingStyle(senderPerson)
+                        .setGroupConversation(false)
+                        .addMessage(displayBody, nowMs, senderPerson)
+
+                    val videoUri = if (videoBmp != null) {
+                        saveBitmapToCacheUri(context, item.id, videoBmp)
+                    } else {
+                        null
+                    }
+                    if (videoUri != null) {
+                        messagingStyle.addMessage(
+                            NotificationCompat.MessagingStyle.Message(
+                                displayBody,
+                                nowMs + 1L,
+                                senderPerson
+                            ).setData("image/jpeg", videoUri)
+                        )
+                    }
+                    if (videoBmp != null) {
+                        builder.setLargeIcon(videoBmp)
+                    }
+                    builder
+                        .setShortcutId(shortcutId)
+                        .setStyle(messagingStyle)
+                } else if (videoBmp != null) {
                     builder.setStyle(
                         NotificationCompat.BigPictureStyle()
                             .bigPicture(videoBmp)
-                            .bigLargeIcon(avatarBmp)
+                            .bigLargeIcon(null as Bitmap?)
                             .setBigContentTitle(displayTitle)
                             .setSummaryText(displayBody)
                     )
@@ -426,6 +486,33 @@ object YouTubeNotificationPoller {
             canvas.drawCircle(r, r, r, paint)
             square.recycle()
             out
+        }.getOrNull()
+    }
+
+    private fun saveBitmapToCacheUri(context: Context, key: String, bmp: Bitmap): Uri? {
+        return runCatching {
+            val dir = File(context.cacheDir, "noti_thumbs")
+            if (!dir.exists()) dir.mkdirs()
+            val files = dir.listFiles()
+            if (files != null && files.size > 15) {
+                files.sortedBy { it.lastModified() }
+                    .take(files.size - 15)
+                    .forEach { it.delete() }
+            }
+            val safeKey = (key.hashCode() and 0x7FFFFFFF).toString(16)
+            val outFile = File(dir, "th_${safeKey}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            runCatching {
+                context.grantUriPermission(
+                    "com.android.systemui",
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            uri
         }.getOrNull()
     }
 

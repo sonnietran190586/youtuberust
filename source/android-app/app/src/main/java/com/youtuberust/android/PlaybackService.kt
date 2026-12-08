@@ -110,12 +110,22 @@ class PlaybackService : Service() {
         createChannel()
 
         launcherBitmap = runCatching {
-            val d = AppCompatResources.getDrawable(this, R.mipmap.ic_launcher) ?: return@runCatching null
+            val bg = AppCompatResources.getDrawable(this, R.drawable.ic_launcher_background)
+            val fg = AppCompatResources.getDrawable(this, R.drawable.ic_launcher_foreground)
+            if (bg == null && fg == null) return@runCatching null
             val size = 192
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            d.setBounds(0, 0, size, size)
-            d.draw(canvas)
+            bg?.apply {
+                setBounds(0, 0, size, size)
+                draw(canvas)
+            }
+            // Match Android adaptive-icon 108dp -> 72dp crop (1.5x scale, -48px inset)
+            val inset = -size / 4
+            fg?.apply {
+                setBounds(inset, inset, size - inset, size - inset)
+                draw(canvas)
+            }
             bmp
         }.getOrNull()
 
@@ -360,7 +370,18 @@ class PlaybackService : Service() {
         val thumb = currentThumbUrl
         artworkExecutor.execute {
             val bmp = fetchVideoThumbnailBitmap(vid, thumb)
-            if (bmp == null || isServiceDestroyed) return@execute
+            if (isServiceDestroyed) {
+                bmp?.recycle()
+                return@execute
+            }
+            if (bmp == null) {
+                mainHandler.post {
+                    if (!isServiceDestroyed && artworkKey == currentArtworkKey) {
+                        currentArtworkKey = ""
+                    }
+                }
+                return@execute
+            }
             mainHandler.post {
                 if (isServiceDestroyed) {
                     bmp.recycle()
@@ -468,6 +489,8 @@ class PlaybackService : Service() {
             } else {
                 square
             }
+        }.onFailure {
+            android.util.Log.w("PlaybackService", "Thumbnail fetch failed ($urlStr): ${it.message}")
         }.getOrNull()
     }
 

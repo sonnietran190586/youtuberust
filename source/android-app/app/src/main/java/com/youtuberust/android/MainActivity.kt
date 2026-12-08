@@ -603,9 +603,6 @@ class MainActivity : AppCompatActivity() {
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
                 }
-                if (!url.isNullOrBlank() && !RustBridge.nativeIsGoogleAuthUrl(url) && isYouTubeHostUrl(url)) {
-                    view?.evaluateJavascript(scriptBackgroundPlay, null)
-                }
                 injectRustCosmeticCss(view, url)
             }
 
@@ -733,16 +730,22 @@ class MainActivity : AppCompatActivity() {
         if (!isYouTubeHostUrl(u)) return
 
         val isBg = !isActivityResumed || isEffectivelyInPipMode()
-        wv.evaluateJavascript("Boolean(window.__yrDeferredScriptsInstalled)") { installed ->
+        wv.evaluateJavascript(
+            "[(window.__yrDeferredScriptsInstalled?1:0),(window.__yrBgPlayInstalled?1:0),(window.__youtubeRustAdCleanerInstalled?1:0)].join(',')"
+        ) { raw ->
             if (isFinishing || isDestroyed) return@evaluateJavascript
-            if (installed != "true") {
-                wv.evaluateJavascript("window.__yrDeferredScriptsInstalled = true;", null)
+            val parts = raw?.trim()?.trim('"')?.split(',') ?: emptyList()
+            val defInstalled = parts.getOrNull(0) == "1"
+            val bgInstalled = parts.getOrNull(1) == "1"
+            val adInstalled = parts.getOrNull(2) == "1"
+            if (!bgInstalled) {
                 wv.evaluateJavascript(scriptBackgroundPlay, null)
-                wv.evaluateJavascript(
-                    "window.__yrSetBackgroundState && window.__yrSetBackgroundState($isBg);",
-                    null
-                )
+            }
+            if (!adInstalled) {
                 wv.evaluateJavascript(scriptAdblockCleaner, null)
+            }
+            if (!defInstalled) {
+                wv.evaluateJavascript("window.__yrDeferredScriptsInstalled = true;", null)
                 wv.evaluateJavascript(scriptSponsorBlock, null)
                 wv.evaluateJavascript(scriptPlayerTools, null)
                 wv.evaluateJavascript(scriptAppUi, null)
@@ -751,12 +754,11 @@ class MainActivity : AppCompatActivity() {
                         wv.evaluateJavascript(scriptAmbilight, null)
                     }
                 }, 350L)
-            } else {
-                wv.evaluateJavascript(
-                    "window.__yrSetBackgroundState && window.__yrSetBackgroundState($isBg);",
-                    null
-                )
             }
+            wv.evaluateJavascript(
+                "window.__yrSetBackgroundState && window.__yrSetBackgroundState($isBg);",
+                null
+            )
             injectRustCosmeticCss(wv, u)
         }
     }
@@ -808,7 +810,14 @@ class MainActivity : AppCompatActivity() {
         if ((host == "m.youtube.com" || host == "www.youtube.com") &&
             (path.startsWith("/s/_/ytmweb/") ||
                 path.startsWith("/s/player/") ||
-                path.startsWith("/static/"))
+                path.startsWith("/static/") ||
+                path.startsWith("/youtubei/v1/browse") ||
+                path.startsWith("/youtubei/v1/player") ||
+                path.startsWith("/youtubei/v1/next") ||
+                path.startsWith("/youtubei/v1/search") ||
+                path.startsWith("/youtubei/v1/guide") ||
+                path.startsWith("/youtubei/v1/reel/") ||
+                path.startsWith("/youtubei/v1/get_transcript"))
         ) {
             return true
         }
@@ -1439,8 +1448,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun saveVideoState(videoId: String, stateJson: String): String =
-            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeSaveVideoState(videoId, stateJson)
+        fun saveVideoState(videoId: String, stateJson: String): String {
+            if (!isTrustedYouTubeOrigin()) return "error:untrusted_origin"
+            ioExecutor.execute {
+                RustBridge.nativeSaveVideoState(videoId, stateJson)
+            }
+            return "ok"
+        }
 
         @JavascriptInterface
         fun loadVideoState(videoId: String): String =

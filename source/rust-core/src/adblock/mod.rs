@@ -155,9 +155,12 @@ impl AdblockState {
 
     /// Hot-swap a newly compiled engine and update metadata without restarting the app.
     pub fn swap_engine(&self, new_engine: Engine, new_meta: FilterMetadata) {
-        if let Ok(mut guard) = self.engine.write() {
-            *guard = new_engine;
-        }
+        let old_engine = self
+            .engine
+            .write()
+            .ok()
+            .map(|mut guard| std::mem::replace(&mut *guard, new_engine));
+        drop(old_engine);
         if let Ok(mut meta_guard) = self.metadata.write() {
             *meta_guard = new_meta;
         }

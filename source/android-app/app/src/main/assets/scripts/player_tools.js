@@ -1337,10 +1337,13 @@
         return;
       }
 
-      const rightAnchor = topBar
-        .querySelector('yt-closed-captions-toggle-button, ytm-closed-captioning-button, .player-settings-icon')
-        ?.closest('yt-closed-captions-toggle-button, div');
-      const rightCluster = (rightAnchor && rightAnchor.parentElement) || topBar;
+      let rightAnchor = topBar.querySelector(
+        'yt-closed-captions-toggle-button, ytm-closed-captioning-button, .player-settings-icon'
+      );
+      while (rightAnchor && rightAnchor.parentElement && rightAnchor.parentElement !== topBar) {
+        rightAnchor = rightAnchor.parentElement;
+      }
+      const rightCluster = topBar;
 
       if (!btn) {
         btn = document.createElement('button');
@@ -1752,6 +1755,7 @@
               try { video.currentTime = position; } catch (_) {}
             } else if (delta <= 2.5) {
               window.__yrRecordDiagnosticEvent?.('video-state:restore-confirmed', { videoId: id, positionSec: current, reason });
+              pendingVideoStateRestore = null;
             }
           }
           applyVideoAndContainerRotation();

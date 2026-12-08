@@ -248,9 +248,10 @@
 
     const skipActiveVideoAd = () => {
       if (!window.__yrAdblockEnabled) return;
-      const player = document.querySelector('.html5-video-player');
-      const video = document.querySelector('video.html5-main-video, video');
-      const isAd = Boolean(player && player.classList.contains('ad-showing'));
+      const player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+      if (!player) return;
+      const video = player.querySelector('video.html5-main-video, video');
+      const isAd = player.classList.contains('ad-showing');
       if (isAd && video) {
         if (video.__yrPreAdMuted === undefined) {
           video.__yrPreAdMuted = Boolean(video.muted);
@@ -263,11 +264,13 @@
         video.muted = video.__yrPreAdMuted;
         delete video.__yrPreAdMuted;
       }
-      const skipBtn = document.querySelector(
-        '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button'
-      );
-      if (skipBtn instanceof HTMLElement) {
-        skipBtn.click();
+      if (isAd || player.classList.contains('ad-interrupting')) {
+        const skipBtn = player.querySelector(
+          '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button'
+        );
+        if (skipBtn instanceof HTMLElement) {
+          skipBtn.click();
+        }
       }
     };
 

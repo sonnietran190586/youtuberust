@@ -667,6 +667,9 @@ pub fn is_google_auth_host(host: &str) -> bool {
     host == "accounts.youtube.com"
         || host == "consent.youtube.com"
         || host == "accounts.google.com"
+        || host == "signin.google.com"
+        || host == "auth.google.com"
+        || host == "families.google.com"
         || host == "myaccount.google.com"
         || host == "gds.google.com"
         || host == "ogs.google.com"
@@ -674,6 +677,15 @@ pub fn is_google_auth_host(host: &str) -> bool {
         || host == "consent.google.com"
         || is_google_regional_host(host, "accounts.google.")
         || is_google_regional_host(host, "consent.google.")
+}
+
+fn is_youtube_signin_path(path: &str) -> bool {
+    path == "/signin"
+        || path.starts_with("/signin/")
+        || path.starts_with("/signin_")
+        || path.starts_with("/accounts/")
+        || path == "/oops"
+        || path.starts_with("/oops/")
 }
 
 pub fn is_google_auth_url(url_str: &str) -> bool {
@@ -689,11 +701,44 @@ pub fn is_google_auth_url(url_str: &str) -> bool {
     if is_google_auth_host(&host) {
         return true;
     }
+    if (host == "youtube.com" || host.ends_with(".youtube.com"))
+        && is_youtube_signin_path(url.path())
+    {
+        return true;
+    }
     (host == "www.google.com" || is_google_regional_host(&host, "www.google."))
         && (url.path().starts_with("/accounts")
             || url.path().starts_with("/ServiceLogin")
             || url.path().starts_with("/CheckCookie")
-            || url.path().starts_with("/SetSID"))
+            || url.path().starts_with("/SetSID")
+            || url.path().starts_with("/signin")
+            || url.path().starts_with("/v3/signin")
+            || url.path().starts_with("/o/oauth2")
+            || url.path().starts_with("/recaptcha")
+            || url.path().starts_with("/js/bg"))
+}
+
+pub fn is_google_auth_subresource_url(url_str: &str) -> bool {
+    let Ok(url) = Url::parse(url_str) else {
+        return false;
+    };
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    matches!(
+        host.as_str(),
+        "waa-pa.clients6.google.com"
+            | "jnn-pa.googleapis.com"
+            | "ssl.gstatic.com"
+            | "www.gstatic.com"
+            | "recaptcha.net"
+            | "www.recaptcha.net"
+            | "apis.google.com"
+            | "notifications.google.com"
+    )
 }
 
 pub fn is_sponsorblock_api_url(url_str: &str) -> bool {
@@ -884,6 +929,14 @@ mod tests {
         assert!(is_allowed_in_app("https://accounts.google.com.vn/CheckCookie"));
         assert!(is_allowed_in_app("https://myaccount.google.com/"));
         assert!(is_allowed_in_app("https://www.google.com/ServiceLogin?continue=https://m.youtube.com"));
+        assert!(is_google_auth_url("https://www.youtube.com/signin?action_handle_signin=true&app=m"));
+        assert!(is_google_auth_url("https://m.youtube.com/signin_passive"));
+        assert!(is_google_auth_url("https://www.youtube.com/oops"));
+        assert!(is_google_auth_url("https://www.google.com/signin/v2/challenge/selection"));
+        assert!(is_allowed_in_app("https://www.google.com/signin/v2/challenge/selection"));
+        assert!(is_google_auth_subresource_url("https://waa-pa.clients6.google.com/$rpc/google.internal.waa.v1.Waa/Create"));
+        assert!(!is_allowed_in_app("https://ssl.gstatic.com/foo.js"));
+        assert!(!is_google_auth_url("https://m.youtube.com/watch?v=1"));
         assert!(!is_allowed_in_app("https://sites.google.com/"));
         assert!(!is_allowed_in_app("https://script.google.com/"));
         assert!(!is_allowed_in_app("https://www.google.com/search?q=youtube"));

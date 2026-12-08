@@ -6,7 +6,8 @@ use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::adblock::{
-    is_allowed_in_app, is_google_auth_url, is_sponsorblock_api_url, updater, AdblockState,
+    is_allowed_in_app, is_google_auth_subresource_url, is_google_auth_url,
+    is_sponsorblock_api_url, updater, AdblockState,
 };
 use crate::local_store;
 
@@ -119,6 +120,7 @@ pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeShouldBlock
 
     if is_google_auth_url(&url)
         || is_google_auth_url(&source_url)
+        || is_google_auth_subresource_url(&url)
         || is_sponsorblock_api_url(&url)
     {
         return JNI_FALSE;

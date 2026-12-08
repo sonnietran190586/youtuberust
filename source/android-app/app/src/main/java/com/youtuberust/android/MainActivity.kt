@@ -27,6 +27,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -89,6 +90,12 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var currentPageUrl: String = YOUTUBE_MOBILE_URL
+    @Volatile
+    private var lastMainFrameRequestUrl: String = YOUTUBE_MOBILE_URL
+    private var authChallengeWarningAccepted: Boolean = false
+    private var authChallengeWarningDialog: AlertDialog? = null
+    private var authChallengeCountDownTimer: CountDownTimer? = null
+    private var lastOopsDialogUrl: String = ""
 
     @Volatile
     private var isVideoPlaying: Boolean = false
@@ -507,7 +514,9 @@ class MainActivity : AppCompatActivity() {
             allowContentAccess = false
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = userAgentString.replace("; wv", "")
+            userAgentString = userAgentString
+                .replace("; wv", "")
+                .replace(Regex("\\s*Version/\\d+\\.\\d+"), "")
         }
 
         wv.addJavascriptInterface(AndroidJsBridge(), "AndroidBridge")
@@ -519,6 +528,10 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 val url = request?.url?.toString() ?: return false
                 if (RustBridge.nativeIsAllowedInApp(url)) {
+                    if (isAuthChallengeWarningUrl(url) && !authChallengeWarningAccepted) {
+                        showAuthChallengeWarningDialog(pendingUrl = url)
+                        return true
+                    }
                     return false
                 }
                 if (url.startsWith("https://") || url.startsWith("http://")) {
@@ -552,10 +565,23 @@ class MainActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 val req = request ?: return null
                 if (req.isForMainFrame) {
+                    req.url?.toString()?.let {
+                        if (it.startsWith("https://") || it.startsWith("http://")) {
+                            lastMainFrameRequestUrl = it
+                        }
+                    }
                     return null
                 }
                 val url = req.url?.toString() ?: return null
                 if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                    return null
+                }
+                val referer = req.requestHeaders["Referer"] ?: req.requestHeaders["referer"] ?: ""
+                if (RustBridge.nativeIsGoogleAuthUrl(url) ||
+                    RustBridge.nativeIsGoogleAuthUrl(currentPageUrl) ||
+                    RustBridge.nativeIsGoogleAuthUrl(lastMainFrameRequestUrl) ||
+                    (referer.isNotEmpty() && RustBridge.nativeIsGoogleAuthUrl(referer))
+                ) {
                     return null
                 }
                 if (isFastAllowCdnRequest(url)) {
@@ -595,6 +621,9 @@ class MainActivity : AppCompatActivity() {
                 isWebOverlayOpen = false
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
+                    if (isAuthChallengeWarningUrl(url) && !authChallengeWarningAccepted) {
+                        showAuthChallengeWarningDialog(pendingUrl = null)
+                    }
                 }
                 injectEarlyScripts(view, url)
             }
@@ -602,6 +631,9 @@ class MainActivity : AppCompatActivity() {
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
+                    if (isAuthChallengeWarningUrl(url) && !authChallengeWarningAccepted) {
+                        showAuthChallengeWarningDialog(pendingUrl = null)
+                    }
                 }
                 injectRustCosmeticCss(view, url)
             }
@@ -633,6 +665,13 @@ class MainActivity : AppCompatActivity() {
                     if (!mainFrameErrorOnCurrentLoad) {
                         lastFailedMainFrameUrl = null
                         hideErrorOverlay()
+                    }
+                    if (RustBridge.nativeIsGoogleAuthUrl(url)) {
+                        runCatching { CookieManager.getInstance().flush() }
+                        maybeShowYouTubeOopsRecoveryDialog(url)
+                    } else if (isYouTubeHostUrl(url)) {
+                        authChallengeWarningAccepted = false
+                        lastOopsDialogUrl = ""
                     }
                 }
                 injectDeferredScripts(view, url)
@@ -790,6 +829,133 @@ class MainActivity : AppCompatActivity() {
             host.endsWith(".youtube.com") ||
             host == "youtube-nocookie.com" ||
             host.endsWith(".youtube-nocookie.com")
+    }
+
+    private fun isAuthChallengeWarningUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "accounts.google.com" && !host.startsWith("accounts.google.")) return false
+        val path = uri.path?.lowercase() ?: return false
+        return path.contains("/challenge/selection") ||
+            path.contains("/challenge/pk") ||
+            path.contains("/challenge/sk") ||
+            path.contains("/challenge/dp") ||
+            path.contains("/challenge/az")
+    }
+
+    private fun showAuthChallengeWarningDialog(pendingUrl: String?) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || authChallengeWarningAccepted) return@runOnUiThread
+            if (authChallengeWarningDialog?.isShowing == true) return@runOnUiThread
+
+            authChallengeCountDownTimer?.cancel()
+            authChallengeCountDownTimer = null
+
+            val title = AppLang.t(
+                this,
+                "Lưu ý khi chọn cách đăng nhập khác",
+                "Important note before trying another sign-in method"
+            )
+            val message = AppLang.t(
+                this,
+                "Cách ổn định nhất trong ứng dụng là đăng nhập bằng mật khẩu, mã SMS, Google Authenticator, mã email khôi phục hoặc mã dự phòng 8 số.\n\nLưu ý giới hạn nền tảng: Nếu bạn chọn Passkey / Khóa màn hình hoặc lời nhắc xác nhận trên thiết bị, Google có thể chặn xác thực bên trong WebView và báo lỗi \"There was an issue signing you into YouTube\".\n\nVui lòng đọc kỹ lưu ý — nút Chuyển tiếp sẽ mở khóa sau 15 giây.",
+                "The most reliable methods inside the app are password, SMS code, Google Authenticator, recovery email code, or 8-digit backup codes.\n\nPlatform limitation: Choosing Passkey / Screen lock or a device prompt may be blocked by Google inside Android WebView and trigger \"There was an issue signing you into YouTube\".\n\nPlease review this carefully — Continue unlocks in 15 seconds."
+            )
+            val backLabel = AppLang.t(this, "Quay lại", "Go back")
+            val continueBase = AppLang.t(this, "Chuyển tiếp", "Continue")
+
+            val dialog = AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setCancelable(false)
+                .setPositiveButton("$continueBase (15s)", null)
+                .setNegativeButton(backLabel) { d, _ ->
+                    d.dismiss()
+                    if (pendingUrl == null && ::webView.isInitialized && webView.canGoBack()) {
+                        webView.goBack()
+                    }
+                }
+                .create()
+
+            dialog.setOnShowListener {
+                val posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                posBtn.isEnabled = false
+                posBtn.text = "$continueBase (15s)"
+                posBtn.setOnClickListener {
+                    if (!posBtn.isEnabled) return@setOnClickListener
+                    authChallengeWarningAccepted = true
+                    dialog.dismiss()
+                    if (pendingUrl != null && ::webView.isInitialized) {
+                        webView.loadUrl(pendingUrl)
+                    }
+                }
+                authChallengeCountDownTimer = object : CountDownTimer(15_000L, 1_000L) {
+                    override fun onTick(millisUntilFinished: Long) {
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return
+                        val sec = ((millisUntilFinished + 999L) / 1_000L).coerceAtLeast(1L)
+                        posBtn.text = "$continueBase (${sec}s)"
+                    }
+
+                    override fun onFinish() {
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return
+                        posBtn.isEnabled = true
+                        posBtn.text = continueBase
+                    }
+                }.start()
+            }
+
+            dialog.setOnDismissListener {
+                authChallengeCountDownTimer?.cancel()
+                authChallengeCountDownTimer = null
+                if (authChallengeWarningDialog === dialog) {
+                    authChallengeWarningDialog = null
+                }
+            }
+
+            authChallengeWarningDialog = dialog
+            dialog.show()
+        }
+    }
+
+    private fun maybeShowYouTubeOopsRecoveryDialog(url: String?) {
+        if (url.isNullOrBlank()) return
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        if (!uri.scheme.equals("https", ignoreCase = true)) return
+        val host = uri.host?.lowercase() ?: return
+        if (host != "youtube.com" && !host.endsWith(".youtube.com")) return
+        val path = uri.path?.lowercase() ?: return
+        if (path != "/oops" && !path.startsWith("/oops/")) return
+        if (url == lastOopsDialogUrl) return
+        lastOopsDialogUrl = url
+
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            AlertDialog.Builder(this)
+                .setTitle(AppLang.t(this, "Không thể hoàn tất đăng nhập YouTube", "Could not finish YouTube sign-in"))
+                .setMessage(
+                    AppLang.t(
+                        this,
+                        "Phiên đăng nhập vừa bị Google chặn hoặc đứt khi chuyển giao (thường gặp khi dùng Passkey trong WebView). Bạn hãy thử đăng nhập lại bằng mật khẩu, mã SMS hoặc Authenticator.",
+                        "Google interrupted the sign-in handoff (commonly triggered by Passkey inside WebView). Try signing in again using password, SMS code, or Authenticator."
+                    )
+                )
+                .setPositiveButton(AppLang.t(this, "Thử đăng nhập lại", "Try sign in again")) { _, _ ->
+                    authChallengeWarningAccepted = false
+                    lastOopsDialogUrl = ""
+                    if (::webView.isInitialized) {
+                        webView.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&continue=https%3A%2F%2Fm.youtube.com%2F")
+                    }
+                }
+                .setNegativeButton(AppLang.t(this, "Về trang chủ", "Home")) { _, _ ->
+                    lastOopsDialogUrl = ""
+                    if (::webView.isInitialized) {
+                        webView.loadUrl(YOUTUBE_MOBILE_URL)
+                    }
+                }
+                .show()
+        }
     }
 
     private fun isTrustedYouTubeOrigin(): Boolean {
@@ -1013,6 +1179,7 @@ class MainActivity : AppCompatActivity() {
         syncKeepScreenOn()
         pushWebBackgroundState(true)
         thermalLogger.onStateUpdated("activity_change")
+        runCatching { CookieManager.getInstance().flush() }
         ioExecutor.execute { RustBridge.nativeFlushVideoState() }
         super.onPause()
     }
@@ -1023,6 +1190,7 @@ class MainActivity : AppCompatActivity() {
         syncKeepScreenOn()
         pushWebBackgroundState(true)
         thermalLogger.onStateUpdated("activity_change")
+        runCatching { CookieManager.getInstance().flush() }
         ioExecutor.execute { RustBridge.nativeFlushVideoState() }
         super.onStop()
     }
@@ -1349,6 +1517,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(sleepTimerRunnable)
+        authChallengeCountDownTimer?.cancel()
+        authChallengeCountDownTimer = null
+        authChallengeWarningDialog?.dismiss()
+        authChallengeWarningDialog = null
         networkCallback?.let { cb ->
             runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
         }

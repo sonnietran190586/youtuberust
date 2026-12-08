@@ -9,9 +9,12 @@
 # Rust build output
 **/target/
 
-# GitNexus-generated local skill files
+# GitNexus-generated local skill files & internal agent/docs
 .claude/
+.gitnexus/
+docs/
+AGENTS.md
+GEMINI.md
 
-# Versioned APKs and test captures stay in the workspace; only the current
-# diagnostic/release APK is selectively committed with its release note.
+# Versioned APKs and test captures stay in the workspace; APK binaries are distributed via GitHub Releases.
 output/

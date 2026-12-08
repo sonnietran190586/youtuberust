@@ -1,86 +1,75 @@
 <p align="center">
-  <img src="docs/branding/logo-kit/youtuberust-app-icon-512.png" alt="YoutubeRust Logo" width="128" />
+  <img src=".github/logo.png" alt="YoutubeRust Logo" width="112" />
 </p>
 
-<h1 align="center">YoutubeRustAndroid</h1>
+<h1 align="center">YoutubeRust</h1>
 
 <p align="center">
-  <strong>Android YouTube WebView client powered by a Rust core (`rust-core` via JNI) — AdBlock, SponsorBlock, native PiP, background playback, ambient light, and smart video controls.</strong>
+  <strong>A fast, ad-free Android YouTube client powered by a native Rust core.</strong><br/>
+  Zero-lag WebView playback, Rust JNI AdBlock &amp; SponsorBlock, true screen-off background audio, native PiP, and smart fullscreen gestures.
 </p>
 
 <p align="center">
   <a href="https://github.com/sonnietran190586/youtuberust/releases/latest">
     <img src="https://img.shields.io/badge/Download-APK%20v1.0.0-F25C22?style=for-the-badge&logo=android&logoColor=white" alt="Download APK v1.0.0" />
   </a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(arm64--v8a)-18181B?style=for-the-badge" alt="Android 8.0+ arm64-v8a" />
+  <img src="https://img.shields.io/badge/Core-Rust%20%2B%20JNI-B7410E?style=for-the-badge&logo=rust&logoColor=white" alt="Rust + JNI" />
 </p>
+
+---
+
+## Why YoutubeRust?
+
+YoutubeRust pairs Android's lightweight WebView with a **native Rust engine (`source/rust-core`)** over JNI — keeping the official mobile YouTube experience responsive while stripping ads, tracking, and friction.
+
+| Capability | What It Does |
+| :--- | :--- |
+| **Rust AdBlock + SponsorBlock** | Blocks ad requests at the network layer, prunes ad payloads in JS, and auto-skips SponsorBlock segments. Filter lists auto-update every **6 hours** in the background without slowing cold start. |
+| **Background Play & Native PiP** | Keep listening with the screen off via a native `MediaSession` notification, or pop videos into hardware-accelerated Android Picture-in-Picture with preserved aspect ratio and rotation. |
+| **Remembered Per-Video State** | Saves **watched position**, **playback speed**, and **rotation (`0°/90°/180°/270°`)** directly in Rust — never lost when clearing WebView cache. |
+| **Portrait & Fullscreen Ergonomics** | Auto-frames vertical/rotated videos cleanly, detects black bars, nests a **Sleep Timer** in fullscreen controls, and supports swipe gestures for **brightness**, **volume**, and **speed**. |
+| **Ambient Light & Picture Presets** | Subtle **Ambient Light** edge glow (battery-smart Save Mode) plus **Enhance (`Low / Medium / High`)** and **Vivid** video presets. |
 
 ---
 
 ## Download & Install
 
-1. Go to the [**Latest Release (Releases)**](https://github.com/sonnietran190586/youtuberust/releases/latest) page.
+1. Open the [**Latest Release**](https://github.com/sonnietran190586/youtuberust/releases/latest) page on GitHub.
 2. Download **`YoutubeRust-v1.0.0.apk`** (Android 8.0+ / `arm64-v8a`).
-3. Open the downloaded `.apk` on your Android device and allow **Install from unknown sources** if prompted.
+3. Tap the APK to install (enable **Install from unknown sources** if prompted).
 
 ---
 
-## Features
-
-- **Rust Core Engine (`source/rust-core`)**
-  - Written in Rust and bridged to Android via JNI (`jni_bridge.rs` / `RustBridge.kt`).
-  - Persists video configuration and playback state in Rust (`local_store.rs`) — including per-video **rotation**, **watched timestamp/progress**, and **playback speed** — completely independent of WebView cache clearing.
-- **WebView + AdBlock + SponsorBlock (6-Hour Auto-Update)**
-  - Uses Android WebView (`BackgroundWebView.kt`) paired with Rust-managed AdBlock and SponsorBlock rules (`adblock/mod.rs`, `adblock/updater.rs`) that automatically refresh every **6 hours**.
-- **Native Picture-in-Picture (PiP) & Background Playback**
-  - Native Android PiP mode with proper aspect ratio & rotation handling, plus foreground `PlaybackService` (`MediaSession` controls for play/pause/seek and screen-off background playback).
-- **Vertical Video Rotation Button**
-  - Quick toggle (`0° / 90° / 180° / 270°`) for vertical videos uploaded sideways, plus automatic inline 3:4 portrait framing.
-- **Automatic Black-Bar & Aspect-Ratio Detection**
-  - Detects letterbox/pillarbox black bars and adjusts video sizing dynamically to maximize screen usage.
-- **Video Picture Enhancer**
-  - Built-in real-time visual presets including **Enhance** (`Low`, `Medium`, `High`) and **Vivid**.
-- **Modern Player UI & Ambient Light (with Battery Save Mode)**
-  - Redesigned mobile player overlay (`app_ui.js`, `player_tools.js`) and dynamic **Ambient Light** glow (`ambilight.js`) with an automatic **Save Mode** (uses static thumbnail lighting on battery and switches to realtime sampling while charging).
-- **Fullscreen Touch Gestures**
-  - Smooth swipe gestures in fullscreen (`FullscreenGestureFrameLayout.kt`) to adjust **screen brightness**, **media volume**, and **playback speed**.
-
----
-
-## Project Structure
+## Repository Structure
 
 ```text
-YoutubeRustAndroid/
+YoutubeRust/
 ├── source/
-│   ├── rust-core/          # Rust library: AdBlock/SponsorBlock updater, JNI bridge, local_store
-│   └── android-app/        # Kotlin Android app (WebView, PiP, PlaybackService, Gestures, JS tools)
-├── docs/
-│   ├── branding/logo-kit/  # Official Obsidian (#18181B) + Rust Orange (#F25C22) logo kit & guidelines
-│   ├── design/adr/         # Architecture Decision Records
-│   ├── HANDOFF.md
-│   └── project-management/
-└── output/                 # Versioned APK builds & release notes
+│   ├── rust-core/       # Native Rust library: uBlock/EasyList engine, updater, local_store, JNI bridge
+│   └── android-app/     # Kotlin Android app: WebView host, PiP, MediaSession service, gestures, UI scripts
+├── scripts/             # Build & verification scripts (verify.ps1)
+└── README.md
 ```
 
 ---
 
-## Build Instructions
+## Build from Source
 
 ### Prerequisites
-- Android SDK (API 26+) & NDK
-- Rust toolchain + `cargo-ndk` (if rebuilding `rust-core` native `.so` libraries)
-- JDK 17+
+- **Android SDK** (API 26+) & **Android NDK**
+- **Rust toolchain** + [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk) (if rebuilding `libyoutuberust_android_core.so`)
+- **JDK 17+**
 
-### Build Android Debug APK
+### Quick Build
 ```powershell
-cd source/android-app
-gradle :app:assembleDebug
+# Optional: rebuild native Rust library for arm64-v8a
+cd source/rust-core
+cargo ndk -t arm64-v8a -o ../android-app/app/src/main/jniLibs build --release
+
+# Verify & build Debug APK
+cd ../..
+powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Build
 ```
 
-The output APK will be generated at:
-`source/android-app/app/build/outputs/apk/debug/app-debug.apk`
-
----
-
-## Branding & Logo Kit
-
-Full vector masters, monochrome/dark variants, web/PWA icons, and brand guidelines are located in [`docs/branding/logo-kit/`](docs/branding/logo-kit/BRAND_GUIDELINES.md).
+Output APK: `source/android-app/app/build/outputs/apk/debug/YoutubeRust-v1.0.0-debug.apk`

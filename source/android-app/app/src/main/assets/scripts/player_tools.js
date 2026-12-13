@@ -673,7 +673,7 @@
         root.classList.add('__yr-custom-loader-active');
       } else {
         ov.classList.remove('yr-visible', 'yr-load-initial', 'yr-load-buffering');
-        root.classList.remove('__yr-custom-loader-active');
+        root.classList.toggle('__yr-custom-loader-active', inPipExitGrace);
       }
     };
 
@@ -2454,6 +2454,7 @@
         }
         clearPipVideoAncestors();
         clearPipLayoutVars(document.documentElement);
+        setTimeout(syncLoadingOverlay, 1450);
       }
       applyVideoAndContainerRotation();
       if (isPipMode) {
@@ -2473,6 +2474,7 @@
       if (video && video.videoWidth > 0 && curVid) {
         firstFramePaintedVideoId = curVid;
       }
+      setTimeout(syncLoadingOverlay, 1450);
       const mp = document.getElementById('movie_player');
       if (!video) return 'no-video';
 

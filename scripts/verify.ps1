@@ -1,6 +1,8 @@
 param(
     [switch]$Build,
-    [switch]$SkipRust
+    [switch]$SkipRust,
+    [switch]$Install,
+    [string]$Serial = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,13 +29,19 @@ foreach ($f in $jsFiles) {
 }
 Write-Host "  OK ($($jsFiles.Count) JS files)"
 
-Write-Host "[2/5] Checking Trusted Types CSP (ban .innerHTML)..."
+Write-Host "[2/6] Checking Trusted Types CSP (ban .innerHTML)..."
 $innerHtmlHits = Select-String -Path (Join-Path $scriptsDir "*.js") -Pattern "\.innerHTML\s*="
 if ($innerHtmlHits) {
     $innerHtmlHits | ForEach-Object { Write-Host "  VIOLATION: $($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
     Write-Error "Trusted Types violation: .innerHTML assignment found in injected JS"
 }
 Write-Host "  OK (no .innerHTML)"
+
+Write-Host "[3/6] Checking JS & SPA contract invariants..."
+& $node (Join-Path $PSScriptRoot "test-js-contracts.mjs")
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "JS contract check failed"
+}
 
 Write-Host "[3/5] Checking JobScheduler persisted permission..."
 $ktFiles = Get-ChildItem -Path $javaDir -Filter "*.kt" -Recurse
@@ -87,6 +95,37 @@ if ($Build) {
         }
     } finally {
         Pop-Location
+    }
+    if ($Install) {
+        $debugApk = Get-ChildItem -Path (Join-Path $root "source\android-app\app\build\outputs\apk\debug") -Filter "YoutubeRust-v*-debug.apk" | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if (-not $debugApk) {
+            Write-Error "Built debug APK not found for -Install"
+        }
+        $ver = ($debugApk.Name -replace '^YoutubeRust-v(.*)-debug\.apk$', '$1')
+        $outDir = Join-Path $root "output\v$ver"
+        if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+        $outApk = Join-Path $outDir "YoutubeRust-v$ver.apk"
+        Copy-Item -Force $debugApk.FullName $outApk
+        $adb = "C:\AndroidSDK\platform-tools\adb.exe"
+        if (-not (Test-Path $adb)) { $adb = "adb" }
+        $targetSerial = $Serial
+        if (-not $targetSerial) {
+            $devLines = & $adb devices | Select-String "\tdevice$"
+            $tcp = $devLines | Where-Object { $_.Line -match ":5555\tdevice$" } | Select-Object -First 1
+            if ($tcp) {
+                $targetSerial = ($tcp.Line -split "\t")[0]
+            } elseif ($devLines) {
+                $targetSerial = (($devLines | Select-Object -First 1).Line -split "\t")[0]
+            }
+        }
+        if (-not $targetSerial) {
+            Write-Error "No connected ADB device found for -Install"
+        }
+        Write-Host "[Install] Installing $outApk to $targetSerial..."
+        & $adb -s $targetSerial install -r $outApk
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "adb install -r failed"
+        }
     }
 }
 

@@ -1225,8 +1225,8 @@
       const rect = btn ? btn.getBoundingClientRect() : null;
       const menu = document.createElement('div');
       menu.id = '__yr_info_menu';
-      menu.style.cssText = 'position:fixed;z-index:2147483645;min-width:216px;padding:6px;background:#202020;border:1px solid #444;border-radius:12px;box-shadow:0 8px 28px #0009;font:14px Roboto,system-ui,sans-serif;color:#fff;box-sizing:border-box';
-      const menuWidth = 216;
+      menu.style.cssText = 'position:fixed;z-index:2147483645;min-width:248px;padding:6px;background:#202020;border:1px solid #444;border-radius:12px;box-shadow:0 8px 28px #0009;font:14px Roboto,system-ui,sans-serif;color:#fff;box-sizing:border-box';
+      const menuWidth = 248;
       const isLeftSide = Boolean(rect && (rect.left + rect.width / 2) < (innerWidth / 2));
       if (isLeftSide) {
         const left = Math.max(8, Math.min(innerWidth - menuWidth - 8, Math.round(rect.left)));
@@ -1245,6 +1245,27 @@
         item.textContent = label;
         item.style.cssText = 'display:block;width:100%;min-height:44px;padding:11px 10px;border:0;border-radius:8px;text-align:left;background:transparent;color:#fff;font:inherit;white-space:nowrap';
         item.onclick = (event) => { event.preventDefault(); event.stopPropagation(); closeInfoMenu(); action(); };
+        menu.appendChild(item);
+      };
+      const toggleRow = (label, initialOn, onChange) => {
+        const item = document.createElement('div');
+        item.setAttribute('role', 'switch');
+        item.setAttribute('aria-checked', initialOn ? 'true' : 'false');
+        item.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:transparent;color:#fff;font:inherit;box-sizing:border-box;cursor:pointer;';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        lbl.style.cssText = 'flex:1 1 auto;white-space:nowrap;';
+        const sw = createToggle(initialOn, (next) => {
+          item.setAttribute('aria-checked', next ? 'true' : 'false');
+          onChange(next);
+        });
+        item.onclick = (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          sw.click();
+        };
+        item.appendChild(lbl);
+        item.appendChild(sw);
         menu.appendChild(item);
       };
       const showMiniToast = (msg) => {
@@ -1325,6 +1346,19 @@
           }
         }
       );
+      toggleRow(
+        tr('Tự động ẩn nền đen', 'Auto-crop black bars'),
+        appSettings.autoCropBlackBars !== false,
+        (next) => {
+          appSettings.autoCropBlackBars = next;
+          saveSettings();
+          showMiniToast(
+            next
+              ? tr('Đã bật Tự động ẩn nền đen', 'Auto-crop black bars ON')
+              : tr('Đã tắt Tự động ẩn nền đen', 'Auto-crop black bars OFF')
+          );
+        }
+      );
       row(tr('Chặn phần tử','Block element'), startTouchElementPicker);
       row(tr('Báo lỗi','Report'), openReportDialog);
       row(tr('Tải lại trang','Reload page'), () => {
@@ -1333,6 +1367,9 @@
       });
       row(tr('Thiết lập','Config'), () => openSettingsSheet('home'));
       (document.fullscreenElement || document.body).appendChild(menu);
+      const mh = Math.ceil(menu.getBoundingClientRect().height || 260);
+      const clampedTop = rect ? Math.min(Math.max(8, innerHeight - mh - 8), Math.round(rect.bottom + 6)) : 56;
+      menu.style.top = `${Math.max(8, clampedTop)}px`;
       syncNativeOverlayFlag();
     };
 

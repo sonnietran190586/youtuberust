@@ -1,5 +1,6 @@
 param(
     [switch]$Build,
+    [switch]$Release,
     [switch]$SkipRust,
     [switch]$Install,
     [string]$Serial = ""
@@ -8,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $node = "C:\nvm4w\nodejs\node.exe"
-$gradle = "C:\Users\ACER\.gradle\wrapper\dists\gradle-8.14.4-bin\92wwslzcyst3phie3o264zltu\gradle-8.14.4\bin\gradle.bat"
+$gradle = Join-Path $env:USERPROFILE ".gradle\wrapper\dists\gradle-8.14.4-bin\92wwslzcyst3phie3o264zltu\gradle-8.14.4\bin\gradle.bat"
 $scriptsDir = Join-Path $root "source\android-app\app\src\main\assets\scripts"
 $javaDir = Join-Path $root "source\android-app\app\src\main\java"
 $mainKt = Join-Path $javaDir "com\youtuberust\android\MainActivity.kt"
@@ -54,7 +55,11 @@ if ($persistedHits) {
 }
 Write-Host "  OK"
 
-Write-Host "[4/5] Checking AndroidManifest & WebView security invariants..."
+Write-Host "[4/5] Checking AndroidManifest, Git tracking & WebView security invariants..."
+$trackedSecrets = & git -C $root ls-files | Where-Object { $_ -match '(^|/)keystore\.properties$|\.(keystore|jks|p12|pfx|pem|env)$' }
+if ($trackedSecrets) {
+    Write-Error "Security invariant failed: sensitive signing/secret files tracked in git: $($trackedSecrets -join ', ')"
+}
 $manifestText = Get-Content -Path $manifest -Raw
 if ($manifestText -notmatch 'android:allowBackup\s*=\s*"false"') {
     Write-Error "Security invariant failed: android:allowBackup=`"false`" missing in AndroidManifest.xml"
@@ -86,26 +91,40 @@ if (-not $SkipRust) {
 }
 
 if ($Build) {
-    Write-Host "[6/6] Running cached Gradle assembleDebug..."
+    $gradleTask = if ($Release) { "assembleRelease" } else { "assembleDebug" }
+    Write-Host "[6/6] Running cached Gradle $gradleTask..."
     Push-Location (Join-Path $root "source\android-app")
     try {
-        & $gradle assembleDebug --no-daemon --max-workers=1
+        & $gradle $gradleTask --no-daemon --max-workers=1
         if ($LASTEXITCODE -ne 0) {
-            Write-Error "Gradle assembleDebug failed"
+            Write-Error "Gradle $gradleTask failed"
         }
     } finally {
         Pop-Location
     }
-    if ($Install) {
-        $debugApk = Get-ChildItem -Path (Join-Path $root "source\android-app\app\build\outputs\apk\debug") -Filter "YoutubeRust-v*-debug.apk" | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-        if (-not $debugApk) {
-            Write-Error "Built debug APK not found for -Install"
+    $apkGlob = if ($Release) { "YoutubeRust-v*-release.apk" } else { "YoutubeRust-v*-debug.apk" }
+    $apkDir = if ($Release) { Join-Path $root "source\android-app\app\build\outputs\apk\release" } else { Join-Path $root "source\android-app\app\build\outputs\apk\debug" }
+    $builtApk = Get-ChildItem -Path $apkDir -Filter $apkGlob -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if ($Release) {
+        if (-not $builtApk) {
+            Write-Error "Built signed release APK not found (check keystore.properties)"
         }
-        $ver = ($debugApk.Name -replace '^YoutubeRust-v(.*)-debug\.apk$', '$1')
+        $ver = ($builtApk.Name -replace '^YoutubeRust-v(.*)-release\.apk$', '$1')
         $outDir = Join-Path $root "output\v$ver"
         if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
         $outApk = Join-Path $outDir "YoutubeRust-v$ver.apk"
-        Copy-Item -Force $debugApk.FullName $outApk
+        Copy-Item -Force $builtApk.FullName $outApk
+        Write-Host "[Output] Copied signed release APK -> $outApk"
+    }
+    if ($Install) {
+        if (-not $builtApk) {
+            Write-Error "Built APK not found for -Install"
+        }
+        $ver = ($builtApk.Name -replace '^YoutubeRust-v(.*)-(?:debug|release)\.apk$', '$1')
+        $outDir = Join-Path $root "output\v$ver"
+        if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+        $outApk = Join-Path $outDir "YoutubeRust-v$ver.apk"
+        if (-not $Release) { Copy-Item -Force $builtApk.FullName $outApk }
         $adb = "C:\AndroidSDK\platform-tools\adb.exe"
         if (-not (Test-Path $adb)) { $adb = "adb" }
         $targetSerial = $Serial

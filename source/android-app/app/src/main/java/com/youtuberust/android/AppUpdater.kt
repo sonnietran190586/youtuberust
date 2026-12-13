@@ -35,6 +35,9 @@ object AppUpdater {
     private const val KEY_LAST_CHECK_MS = "updater_last_check_ms"
     private const val KEY_SKIPPED_TAG = "updater_skipped_tag"
     private const val CHECK_COOLDOWN_MS = 24L * 60L * 60L * 1000L
+    private const val MAX_APK_BYTES = 100L * 1024L * 1024L
+    private const val MAX_API_JSON_BYTES = 512 * 1024
+    private const val UPDATE_APK_FILE_NAME = "YoutubeRust-update.apk"
 
     data class ReleaseInfo(
         val tagName: String,
@@ -161,12 +164,26 @@ object AppUpdater {
             val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 8000
+                instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "YoutubeRust-Android")
             }
             val body = try {
                 if (conn.responseCode !in 200..299) return null
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (conn.contentLengthLong > MAX_API_JSON_BYTES) return null
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(8192)
+                    val out = java.io.ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r == -1) break
+                        total += r
+                        if (total > MAX_API_JSON_BYTES) return null
+                        out.write(buf, 0, r)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                }
             } finally {
                 conn.disconnect()
             }
@@ -361,7 +378,7 @@ object AppUpdater {
             val dir = File(activity.cacheDir, "apk_updates").apply { mkdirs() }
             dir.listFiles()?.forEach { old -> if (old.isFile) old.delete() }
             val tmpFile = File(dir, "update.apk.tmp")
-            val outFile = File(dir, release.apkName.ifBlank { "YoutubeRust-${release.tagName}.apk" })
+            val outFile = File(dir, UPDATE_APK_FILE_NAME)
 
             val ok = downloadApkWithProgress(release, tmpFile) { pct ->
                 mainHandler.post {
@@ -429,7 +446,7 @@ object AppUpdater {
             var url = release.apkUrl
             var conn: HttpURLConnection? = null
             for (hop in 0..5) {
-                if (!url.startsWith("https://")) return false
+                if (!isTrustedDownloadUrl(url)) return false
                 val c = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10000
                     readTimeout = 20000
@@ -450,6 +467,7 @@ object AppUpdater {
             val activeConn = conn ?: return false
             try {
                 if (activeConn.responseCode !in 200..299) return false
+                if (release.expectedSize > MAX_APK_BYTES || activeConn.contentLengthLong > MAX_APK_BYTES) return false
                 val total = activeConn.contentLengthLong.takeIf { it > 0L } ?: release.expectedSize
                 val digest = MessageDigest.getInstance("SHA-256")
                 var downloaded = 0L
@@ -460,9 +478,10 @@ object AppUpdater {
                         while (true) {
                             val read = input.read(buf)
                             if (read == -1) break
+                            downloaded += read
+                            if (downloaded > MAX_APK_BYTES) return false
                             output.write(buf, 0, read)
                             digest.update(buf, 0, read)
-                            downloaded += read
                             if (total > 0L) {
                                 val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
                                 if (pct != lastPct) {

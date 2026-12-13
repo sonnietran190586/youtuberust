@@ -18,3 +18,8 @@ GEMINI.md
 
 # Versioned APKs and test captures stay in the workspace; APK binaries are distributed via GitHub Releases.
 output/
+
+# Release signing credentials & keystores (never commit)
+**/keystore.properties
+*.keystore
+*.jks

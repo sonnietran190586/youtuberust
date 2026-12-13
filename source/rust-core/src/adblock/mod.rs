@@ -245,8 +245,8 @@ impl AdblockState {
         let Some(host) = parsed.host_str() else {
             return Err("Custom filter list URL must have a valid host".to_string());
         };
-        if host.is_empty() || parsed.cannot_be_a_base() {
-            return Err("Custom filter list URL must have a valid host".to_string());
+        if host.is_empty() || parsed.cannot_be_a_base() || is_disallowed_custom_host(host) {
+            return Err("Custom filter list URL must target a valid public host".to_string());
         }
 
         let normalized_url = parsed.to_string();
@@ -445,6 +445,49 @@ impl AdblockState {
 
         serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_string())
     }
+}
+
+fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (octets[0] == 100 && (octets[1] & 0b1100_0000) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_disallowed_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || ((seg0 & 0xfe00) == 0xfc00)
+                || ((seg0 & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+fn is_disallowed_custom_host(host: &str) -> bool {
+    let clean = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return is_disallowed_ip(ip);
+    }
+    clean.is_empty()
+        || clean == "localhost"
+        || clean.ends_with(".localhost")
+        || clean.ends_with(".local")
+        || clean.ends_with(".internal")
+        || !clean.contains('.')
 }
 
 fn fnv1a_128_hex(input: &str) -> String {
@@ -660,7 +703,15 @@ fn is_google_regional_host(host: &str, prefix: &str) -> bool {
     let Some(rest) = host.strip_prefix(prefix) else {
         return false;
     };
-    !rest.is_empty() && rest.split('.').all(|seg| !seg.is_empty() && seg.len() <= 6)
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_lowercase() || b == b'.') {
+        return false;
+    }
+    let segs: Vec<&str> = rest.split('.').collect();
+    match segs.as_slice() {
+        [cc] => cc.len() == 2,
+        [sld, cc] => cc.len() == 2 && matches!(*sld, "co" | "com" | "org" | "net" | "ac"),
+        _ => false,
+    }
 }
 
 pub fn is_google_auth_host(host: &str) -> bool {
@@ -1067,5 +1118,52 @@ mod tests {
             seed_rules <= 2000,
             "bundled seed rule count {seed_rules} exceeds fast startup budget (2000)"
         );
+    }
+
+    #[test]
+    fn google_auth_host_rejects_attacker_subdomains_and_allows_real_cctlds() {
+        for allowed in [
+            "https://accounts.google.com/",
+            "https://accounts.google.vn/",
+            "https://accounts.google.co.uk/",
+            "https://accounts.google.com.vn/",
+            "https://consent.google.de/",
+            "https://www.google.com.vn/accounts/SetSID",
+        ] {
+            assert!(is_google_auth_url(allowed), "expected auth URL allowed: {allowed}");
+            assert!(is_allowed_in_app(allowed), "expected in-app allowed: {allowed}");
+        }
+
+        for rejected in [
+            "https://accounts.google.evil.cc/",
+            "https://accounts.google.hack.io/",
+            "https://accounts.google.a.b.com/",
+            "https://consent.google.phish.co/",
+            "https://www.google.evil.uk/accounts",
+            "https://accounts.google..vn/",
+        ] {
+            assert!(!is_google_auth_url(rejected), "expected auth URL rejected: {rejected}");
+            assert!(!is_allowed_in_app(rejected), "expected in-app rejected: {rejected}");
+        }
+    }
+
+    #[test]
+    fn custom_list_rejects_local_and_private_hosts() {
+        let dir = temp_test_dir("ssrf_custom_lists");
+        let state = AdblockState::load_initial(&dir);
+        for bad_url in [
+            "https://localhost/list.txt",
+            "https://127.0.0.1/list.txt",
+            "https://192.168.1.1/list.txt",
+            "https://10.0.0.1/list.txt",
+            "https://[::1]/list.txt",
+            "http://example.com/list.txt",
+        ] {
+            assert!(
+                state.add_custom_list(bad_url, "Bad", &dir).is_err(),
+                "expected add_custom_list to reject {bad_url}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

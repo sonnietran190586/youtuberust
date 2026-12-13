@@ -1,7 +1,30 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        FileInputStream(keystorePropsFile).use { load(it) }
+    }
+}
+val releaseStorePath = keystoreProps.getProperty("storeFile")?.trim().orEmpty()
+    .ifEmpty { System.getenv("YR_KEYSTORE_PATH").orEmpty() }
+val releaseStorePass = keystoreProps.getProperty("storePassword")?.trim().orEmpty()
+    .ifEmpty { System.getenv("YR_KEYSTORE_PASS").orEmpty() }
+val releaseKeyAlias = keystoreProps.getProperty("keyAlias")?.trim().orEmpty()
+    .ifEmpty { System.getenv("YR_KEY_ALIAS").orEmpty() }
+val releaseKeyPass = keystoreProps.getProperty("keyPassword")?.trim().orEmpty()
+    .ifEmpty { System.getenv("YR_KEY_PASS").orEmpty() }
+val hasReleaseSigning = releaseStorePath.isNotEmpty() &&
+    releaseStorePass.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPass.isNotEmpty() &&
+    file(releaseStorePath).exists()
 
 android {
     namespace = "com.youtuberust.android"
@@ -20,9 +43,24 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

@@ -208,6 +208,7 @@ pub async fn update_filters_now(
         .map_err(|e| e.to_string())?;
 
     let client = reqwest::Client::builder()
+        .https_only(true)
         .timeout(Duration::from_secs(25))
         .user_agent("YoutubeRustAndroid/0.1 (adblock-rust uAssets updater)")
         .build()

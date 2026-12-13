@@ -433,15 +433,42 @@ object YouTubeNotificationPoller {
         }
     }
 
+    private fun isTrustedImageUrl(urlStr: String): Boolean {
+        if (!urlStr.startsWith("https://")) return false
+        val host = runCatching { Uri.parse(urlStr).host?.lowercase() }.getOrNull() ?: return false
+        return host == "i.ytimg.com" ||
+            host.endsWith(".ytimg.com") ||
+            host == "ggpht.com" ||
+            host.endsWith(".ggpht.com") ||
+            host == "googleusercontent.com" ||
+            host.endsWith(".googleusercontent.com")
+    }
+
     private fun downloadBitmap(urlStr: String, maxDim: Int, circleCrop: Boolean): Bitmap? {
-        if (urlStr.isBlank() || !urlStr.startsWith("https://")) return null
+        if (!isTrustedImageUrl(urlStr)) return null
         val maxBytes = 2 * 1024 * 1024
         return runCatching {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                instanceFollowRedirects = true
+            var curUrl = urlStr
+            var activeConn: HttpURLConnection? = null
+            for (hop in 0..3) {
+                if (!isTrustedImageUrl(curUrl)) return null
+                val c = (URL(curUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    instanceFollowRedirects = false
+                }
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location").orEmpty()
+                    c.disconnect()
+                    if (loc.isBlank()) return null
+                    curUrl = URL(URL(curUrl), loc).toString()
+                    continue
+                }
+                activeConn = c
+                break
             }
+            val conn = activeConn ?: return null
             val bytes = try {
                 if (conn.responseCode !in 200..299) return null
                 if (conn.contentLengthLong > maxBytes) return null

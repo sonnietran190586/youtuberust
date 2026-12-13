@@ -968,6 +968,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun isAuthChallengeWarningUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
+        if (!RustBridge.nativeIsGoogleAuthUrl(url)) return false
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
@@ -1804,7 +1805,7 @@ class MainActivity : AppCompatActivity() {
 
     inner class AndroidJsBridge {
         @JavascriptInterface
-        fun getBlockedCount(): Long = RustBridge.nativeGetBlockedCount()
+        fun getBlockedCount(): Long = if (!isTrustedYouTubeOrigin()) 0L else RustBridge.nativeGetBlockedCount()
 
         @JavascriptInterface
         fun setAdblockEnabled(enabled: Boolean) {
@@ -1815,7 +1816,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun getAdblockStatusJson(): String = RustBridge.nativeGetStatusJson()
+        fun getAdblockStatusJson(): String = if (!isTrustedYouTubeOrigin()) "{}" else RustBridge.nativeGetStatusJson()
 
         @JavascriptInterface
         fun setFilterListEnabled(listId: String, enabled: Boolean): String {
@@ -1873,6 +1874,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getAppSettingsJson(): String {
+            if (!isTrustedYouTubeOrigin()) return "{}"
             return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getString(KEY_APP_SETTINGS, "{}") ?: "{}"
         }
@@ -1932,7 +1934,8 @@ class MainActivity : AppCompatActivity() {
             if (!isTrustedYouTubeOrigin()) false else RustBridge.nativeIsVideoSaved(videoId)
 
         @JavascriptInterface
-        fun getAppVersionName(): String = AppUpdater.installedVersionName(this@MainActivity)
+        fun getAppVersionName(): String =
+            if (!isTrustedYouTubeOrigin()) "" else AppUpdater.installedVersionName(this@MainActivity)
 
         @JavascriptInterface
         fun checkForUpdatesNow() {
@@ -2023,7 +2026,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun isSleepAdminActive(): Boolean = this@MainActivity.isSleepAdminActive()
+        fun isSleepAdminActive(): Boolean =
+            if (!isTrustedYouTubeOrigin()) false else this@MainActivity.isSleepAdminActive()
 
         @JavascriptInterface
         fun requestSleepAdmin() {
@@ -2033,6 +2037,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun isDefaultLinkHandlerEnabled(): Boolean {
+            if (!isTrustedYouTubeOrigin()) return false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val dvm = getSystemService(DomainVerificationManager::class.java) ?: return false
                 val state = runCatching { dvm.getDomainVerificationUserState(packageName) }.getOrNull()
@@ -2072,6 +2077,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setFullscreenGesturesEnabled(enabled: Boolean) {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 fullscreenContainer.gesturesEnabled = enabled
             }
@@ -2079,6 +2085,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun onPlaybackRateReported(rate: Float) {
+            if (!isTrustedYouTubeOrigin()) return
             if (rate in 0.25f..3.0f) {
                 currentPlaybackRate = rate
             }
@@ -2086,11 +2093,13 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun onFullscreenVideoTopPx(topPx: Int) {
+            if (!isTrustedYouTubeOrigin()) return
             fullscreenVideoTopPx = topPx
         }
 
         @JavascriptInterface
         fun isDeviceCharging(): Boolean {
+            if (!isTrustedYouTubeOrigin()) return false
             val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
             val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
             val plugged = intent.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)
@@ -2115,6 +2124,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getNetworkType(): String {
+            if (!isTrustedYouTubeOrigin()) return "unknown"
             val cm = getSystemService(ConnectivityManager::class.java) ?: return "unknown"
             val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "none"
             return when {
@@ -2127,6 +2137,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setWebOverlayOpen(open: Boolean) {
+            if (!isTrustedYouTubeOrigin()) return
             if (isWebOverlayOpen != open) {
                 isWebOverlayOpen = open
                 recordDiagnosticEvent(if (open) "web-overlay:open" else "web-overlay:closed", "")
@@ -2190,6 +2201,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setSleepTimerMinutes(minutes: Int) {
+            if (!isTrustedYouTubeOrigin()) return
             runOnUiThread {
                 mainHandler.removeCallbacks(sleepTimerRunnable)
                 when {
@@ -2213,6 +2225,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getSleepTimerStateJson(): String {
+            if (!isTrustedYouTubeOrigin()) return "{}"
             val mode = when {
                 sleepOnVideoEnd -> "end_of_video"
                 sleepTimerEndElapsedMs > 0L -> "minutes"
@@ -2251,6 +2264,7 @@ class MainActivity : AppCompatActivity() {
             videoId: String = "",
             thumbUrl: String = ""
         ) {
+            if (!isTrustedYouTubeOrigin()) return
             val playToggled = (playing != isVideoPlaying)
             val metaOrStateChanged =
                 playToggled || (title != currentTitle) || (author != currentAuthor) || (videoId != currentVideoId)

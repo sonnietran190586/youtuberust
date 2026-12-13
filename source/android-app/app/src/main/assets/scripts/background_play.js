@@ -1,6 +1,6 @@
 (() => {
   try {
-    if (!location.hostname.endsWith('youtube.com')) return;
+    if (location.hostname !== 'youtube.com' && !location.hostname.endsWith('.youtube.com')) return;
     if (window.__yrBgPlayInstalled) return;
     window.__yrBgPlayInstalled = true;
 

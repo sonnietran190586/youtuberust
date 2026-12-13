@@ -20,6 +20,8 @@
     let sleepEndOfVideo = false;
     let isBuffering = false;
     let lastLoaderThumbVid = '';
+    let firstFramePaintedVideoId = null;
+    let pipExitResyncGraceUntil = 0;
     window.__yrPausedBySleepTimer = Boolean(window.__yrPausedBySleepTimer);
 
     const isEn = () => window.__yrLang === 'en';
@@ -653,8 +655,13 @@
         thumbImg.src = `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
       }
 
-      const initialLoading = !video || video.videoWidth === 0 || video.readyState < 2;
-      const buffering = !initialLoading && isBuffering && !video.paused && !video.ended && video.readyState < 3;
+      if (video && video.videoWidth > 0 && video.readyState >= 2) {
+        firstFramePaintedVideoId = vid;
+      }
+      const hasPaintedFrame = firstFramePaintedVideoId === vid;
+      const inPipExitGrace = Date.now() < pipExitResyncGraceUntil;
+      const initialLoading = !hasPaintedFrame && (!video || video.videoWidth === 0 || video.readyState < 2);
+      const buffering = !initialLoading && !inPipExitGrace && isBuffering && !video.paused && !video.ended && video.readyState < 3;
 
       if (initialLoading) {
         ov.classList.remove('yr-load-buffering');
@@ -802,8 +809,13 @@
       let vh = video.videoHeight;
       const hasDims = vw > 0 && vh > 0;
       const sw = rotationDeg % 180 !== 0;
+      const curVid = getVideoId();
+      if (hasDims && video.readyState >= 2 && curVid) {
+        firstFramePaintedVideoId = curVid;
+      }
+      const hasPaintedFrame = Boolean(curVid && firstFramePaintedVideoId === curVid);
 
-      if (isWatchPage() && !fsActive && (!hasDims || video.readyState < 2)) {
+      if (isWatchPage() && !fsActive && (!hasDims || (!hasPaintedFrame && video.readyState < 2))) {
         clearLayoutClasses(root);
         root.classList.add('__yr-watch-loading');
         syncLoadingOverlay();
@@ -2324,6 +2336,7 @@
         pauseStartAt = 0;
         isBuffering = false;
         lastLoaderThumbVid = '';
+        firstFramePaintedVideoId = null;
         qualityAppliedVideoId = null;
         qualityManualOverrideVideoId = null;
         qualityStallTimes = [];
@@ -2433,6 +2446,12 @@
         }
         markPipVideoAncestors(video);
       } else {
+        pipExitResyncGraceUntil = Date.now() + 1400;
+        const { video } = getPlayerElements();
+        const curVid = getVideoId();
+        if (video && video.videoWidth > 0 && curVid) {
+          firstFramePaintedVideoId = curVid;
+        }
         clearPipVideoAncestors();
         clearPipLayoutVars(document.documentElement);
       }
@@ -2448,7 +2467,12 @@
 
     window.__yrResyncPlayerAfterPipExit = () => {
       if (isPipMode || !isWatchOrShortsPage()) return 'skipped';
+      pipExitResyncGraceUntil = Date.now() + 1400;
       const { video } = getPlayerElements();
+      const curVid = getVideoId();
+      if (video && video.videoWidth > 0 && curVid) {
+        firstFramePaintedVideoId = curVid;
+      }
       const mp = document.getElementById('movie_player');
       if (!video) return 'no-video';
 

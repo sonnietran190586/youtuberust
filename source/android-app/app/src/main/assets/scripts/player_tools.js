@@ -77,40 +77,21 @@
         s.id = '__yr_pip_css';
         root.appendChild(s);
       }
-      const videoCss =
-        rotationDeg === 90 || rotationDeg === 270
-          ? `
+      const videoCss = `
             position: absolute !important;
-            top: 50% !important;
-            left: 50% !important;
+            left: var(--yr-pip-l, 0px) !important;
+            top: var(--yr-pip-t, 0px) !important;
             right: auto !important;
             bottom: auto !important;
-            width: 100vh !important;
-            height: 100vw !important;
+            width: var(--yr-pip-w, 100%) !important;
+            height: var(--yr-pip-h, 100%) !important;
             max-width: none !important;
             max-height: none !important;
-            object-fit: contain !important;
+            object-fit: var(--yr-pip-fit, contain) !important;
             background: #000 !important;
             z-index: 2147483640 !important;
             transform-origin: center center !important;
-            transform: translate(-50%, -50%) rotate(${rotationDeg}deg) !important;
-            margin: 0 !important;
-            border-radius: 0 !important;
-          `
-          : `
-            position: absolute !important;
-            inset: 0 !important;
-            top: 0 !important;
-            left: 0 !important;
-            width: 100% !important;
-            height: 100% !important;
-            max-width: none !important;
-            max-height: none !important;
-            object-fit: contain !important;
-            background: #000 !important;
-            z-index: 2147483640 !important;
-            transform-origin: center center !important;
-            transform: ${rotationDeg === 180 ? 'rotate(180deg)' : 'none'} !important;
+            transform: rotate(var(--yr-pip-rot, 0deg)) !important;
             margin: 0 !important;
             border-radius: 0 !important;
           `;
@@ -590,6 +571,59 @@
       }
     };
 
+    const PIP_VARS = ['--yr-pip-l', '--yr-pip-t', '--yr-pip-w', '--yr-pip-h', '--yr-pip-fit', '--yr-pip-rot'];
+
+    const clearPipLayoutVars = (root) => {
+      if (!root) return;
+      for (const v of PIP_VARS) root.style.removeProperty(v);
+    };
+
+    const getCroppedVideoDims = (video) => {
+      const vw = video && video.videoWidth > 0 ? video.videoWidth : 16;
+      const vh = video && video.videoHeight > 0 ? video.videoHeight : 9;
+      const bs = window.__yrBarState || { hPct: 0, vPct: 0, fillActive: false };
+      const hRatio = bs.fillActive ? Math.max(0.2, 1 - (2 * bs.hPct) / 100) : 1;
+      const vRatio = bs.fillActive ? Math.max(0.2, 1 - (2 * bs.vPct) / 100) : 1;
+      return {
+        vw,
+        vh,
+        hasDims: Boolean(video && video.videoWidth > 0 && video.videoHeight > 0),
+        contentW: Math.max(1, Math.round(vw * vRatio)),
+        contentH: Math.max(1, Math.round(vh * hRatio)),
+        fillActive: Boolean(bs.fillActive),
+      };
+    };
+
+    const applyPipVideoLayout = (root, video) => {
+      if (!root) return;
+      const pc = document.getElementById('player-container-id');
+      const rect = pc ? pc.getBoundingClientRect() : null;
+      const boxW = Math.round((rect && rect.width > 0 ? rect.width : 0) || window.innerWidth || 0);
+      const boxH = Math.round((rect && rect.height > 0 ? rect.height : 0) || window.innerHeight || 0);
+      const { vw, vh, hasDims, contentW, contentH, fillActive } = getCroppedVideoDims(video);
+      if (!hasDims || boxW <= 0 || boxH <= 0) {
+        root.style.setProperty('--yr-pip-l', '0px');
+        root.style.setProperty('--yr-pip-t', '0px');
+        root.style.setProperty('--yr-pip-w', '100%');
+        root.style.setProperty('--yr-pip-h', '100%');
+        root.style.setProperty('--yr-pip-fit', 'contain');
+        root.style.setProperty('--yr-pip-rot', `${rotationDeg}deg`);
+        return;
+      }
+      const sw = rotationDeg % 180 !== 0;
+      const ew = sw ? contentH : contentW;
+      const eh = sw ? contentW : contentH;
+      const scale = fillActive ? Math.max(boxW / ew, boxH / eh) : Math.min(boxW / ew, boxH / eh);
+      const fullW = Math.round(vw * scale);
+      const fullH = Math.round(vh * scale);
+      root.style.setProperty('--yr-pip-l', `${Math.round((boxW - fullW) / 2)}px`);
+      root.style.setProperty('--yr-pip-t', `${Math.round((boxH - fullH) / 2)}px`);
+      root.style.setProperty('--yr-pip-w', `${fullW}px`);
+      root.style.setProperty('--yr-pip-h', `${fullH}px`);
+      root.style.setProperty('--yr-pip-fit', 'fill');
+      root.style.setProperty('--yr-pip-rot', `${rotationDeg}deg`);
+    };
+
     const clearLayoutClasses = (root) => {
       for (const cls of LAYOUT_CLASSES) root.classList.remove(cls);
       for (const v of LAYOUT_VARS) root.style.removeProperty(v);
@@ -629,7 +663,16 @@
       const vidForEnded = document.querySelector('#movie_player video, video.html5-main-video');
       root.classList.toggle('__yr-watch-ended', isWatchPage() && !fsActive && Boolean(vidForEnded && vidForEnded.ended));
 
-      if (isPipMode || !isWatchOrShortsPage()) {
+      if (isPipMode) {
+        clearLayoutClasses(root);
+        applyPipVideoLayout(root, document.querySelector('#movie_player video, video.html5-main-video'));
+        syncLoadingOverlay();
+        syncLandscapeFullscreenBar();
+        return;
+      }
+
+      clearPipLayoutVars(root);
+      if (!isWatchOrShortsPage()) {
         clearLayoutClasses(root);
         syncLandscapeFullscreenBar();
         return;
@@ -839,10 +882,9 @@
     const requestNativePip = () => {
       const { video } = getPlayerElements();
       if (!video) return;
-      const vw = video.videoWidth || 16;
-      const vh = video.videoHeight || 9;
+      const { contentW, contentH } = getCroppedVideoDims(video);
       if (window.AndroidBridge && typeof window.AndroidBridge.enterPip === 'function') {
-        window.AndroidBridge.enterPip(vw, vh, rotationDeg);
+        window.AndroidBridge.enterPip(contentW, contentH, rotationDeg);
       }
     };
 
@@ -1360,8 +1402,9 @@
       }
       const { video } = getPlayerElements();
       const playing = isWatchOrShortsPage() && Boolean(video && !video.paused && !video.ended);
-      const vw = video ? video.videoWidth || 16 : 16;
-      const vh = video ? video.videoHeight || 9 : 9;
+      const { contentW, contentH } = getCroppedVideoDims(video);
+      const vw = contentW;
+      const vh = contentH;
       const posMs = video ? Math.max(0, Math.round((video.currentTime || 0) * 1000)) : 0;
       const durMs =
         video && Number.isFinite(video.duration) && video.duration > 0
@@ -2290,6 +2333,10 @@
         }
       }
       applyVideoAndContainerRotation();
+      if (isPipMode) {
+        setTimeout(applyVideoAndContainerRotation, 120);
+        setTimeout(applyVideoAndContainerRotation, 320);
+      }
       capturePipState('after');
       setTimeout(() => capturePipState('settled'), 250);
       return true;
@@ -2380,7 +2427,10 @@
     };
 
     window.__yrRotateVideo = rotateClockwise;
-    window.__yrRefreshPlayerLayout = applyVideoAndContainerRotation;
+    window.__yrRefreshPlayerLayout = () => {
+      applyVideoAndContainerRotation();
+      reportPlaybackState();
+    };
     window.__yrRefreshPlayerI18n = () => {
       syncOpenAppButtonVisibility();
       syncLandscapeFullscreenBar();

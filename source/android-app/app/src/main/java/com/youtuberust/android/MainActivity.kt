@@ -2056,7 +2056,8 @@ class MainActivity : AppCompatActivity() {
             val playToggled = (playing != isVideoPlaying)
             val metaOrStateChanged =
                 playToggled || (title != currentTitle) || (author != currentAuthor) || (videoId != currentVideoId)
-            val pipChanged = metaOrStateChanged || (rotDeg != lastPipRotDeg)
+            val dimsChanged = (vw > 0 && vw != videoWidth) || (vh > 0 && vh != videoHeight)
+            val pipChanged = metaOrStateChanged || dimsChanged || (rotDeg != lastPipRotDeg)
             isVideoPlaying = playing
             currentTitle = title
             currentAuthor = author

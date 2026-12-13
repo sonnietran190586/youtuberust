@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/sonnietran190586/youtuberust/releases/latest">
-    <img src="https://img.shields.io/badge/Download-APK%20v1.0.1-F25C22?style=for-the-badge&logo=android&logoColor=white" alt="Download APK v1.0.1" />
+    <img src="https://img.shields.io/badge/Download-APK%20v1.1.0-F25C22?style=for-the-badge&logo=android&logoColor=white" alt="Download APK v1.1.0" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(arm64--v8a)-18181B?style=for-the-badge" alt="Android 8.0+ arm64-v8a" />
   <img src="https://img.shields.io/badge/Core-Rust%20%2B%20JNI-B7410E?style=for-the-badge&logo=rust&logoColor=white" alt="Rust + JNI" />
@@ -27,8 +27,8 @@ YoutubeRust pairs Android's lightweight WebView with a **native Rust engine (`so
 | :--- | :--- |
 | **Rust AdBlock + SponsorBlock** | Blocks ad requests at the network layer, prunes ad payloads in JS, and auto-skips SponsorBlock segments. Filter lists auto-update every **6 hours** in the background without slowing cold start. |
 | **Background Play & Native PiP** | Keep listening with the screen off via a native `MediaSession` notification, or pop videos into hardware-accelerated Android Picture-in-Picture with preserved aspect ratio and rotation. |
-| **Remembered Per-Video State** | Saves **watched position**, **playback speed**, and **rotation (`0°/90°/180°/270°`)** directly in Rust — never lost when clearing WebView cache. |
-| **Portrait & Fullscreen Ergonomics** | Auto-frames vertical/rotated videos cleanly, detects black bars, nests a **Sleep Timer** in fullscreen controls, and supports swipe gestures for **brightness**, **volume**, and **speed**. |
+| **Remembered Per-Video State & History** | Saves **watched position**, **playback speed**, and **rotation (`0°/90°/180°/270°`)** directly in Rust with a **30-day Watch History**, **Saved Videos** bookmarks, configurable startup screen, and a **Home Resume Bar**. |
+| **Portrait, Startup & Fullscreen Ergonomics** | Instant native **Startup Skeleton** with auto-cached YouTube header, custom white `R` video loader, near-black/dark-grey bar cropping (including PiP), **Sleep Timer**, and swipe gestures for **brightness**, **volume**, and **speed**. |
 | **Ambient Light & Picture Presets** | Subtle **Ambient Light** edge glow (battery-smart Save Mode) plus **Enhance (`Low / Medium / High`)** and **Vivid** video presets. |
 
 ---
@@ -36,7 +36,7 @@ YoutubeRust pairs Android's lightweight WebView with a **native Rust engine (`so
 ## Download & Install
 
 1. Open the [**Latest Release**](https://github.com/sonnietran190586/youtuberust/releases/latest) page on GitHub.
-2. Download **`YoutubeRust-v1.0.1.apk`** (Android 8.0+ / `arm64-v8a`).
+2. Download **`YoutubeRust-v1.1.0.apk`** (Android 8.0+ / `arm64-v8a`).
 3. Tap the APK to install (enable **Install from unknown sources** if prompted).
 
 ---
@@ -72,4 +72,4 @@ cd ../..
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Build
 ```
 
-Output APK: `source/android-app/app/build/outputs/apk/debug/YoutubeRust-v1.0.1-debug.apk`
+Output APK: `source/android-app/app/build/outputs/apk/debug/YoutubeRust-v1.1.0-debug.apk`

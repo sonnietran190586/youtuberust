@@ -2315,6 +2315,28 @@
             }
           )
         );
+        const appVersion =
+          window.AndroidBridge && typeof window.AndroidBridge.getAppVersionName === 'function'
+            ? String(window.AndroidBridge.getAppVersionName() || '1.1.0')
+            : '1.1.0';
+        body.appendChild(
+          buildHubRow(
+            'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z',
+            tr('Kiểm tra cập nhật', 'Check for updates'),
+            tr(
+              `Phiên bản hiện tại: v${appVersion} — Chạm để kiểm tra bản mới trên GitHub`,
+              `Current version: v${appVersion} — Tap to check GitHub for updates`
+            ),
+            () => {
+              if (
+                window.AndroidBridge &&
+                typeof window.AndroidBridge.checkForUpdatesNow === 'function'
+              ) {
+                window.AndroidBridge.checkForUpdatesNow();
+              }
+            }
+          )
+        );
         return;
       }
 

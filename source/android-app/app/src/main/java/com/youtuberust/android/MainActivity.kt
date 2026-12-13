@@ -534,6 +534,7 @@ class MainActivity : AppCompatActivity() {
         startupSkeleton.show(watchMode = isWatchOrShortsUrl(initialUrl))
         mainHandler.postDelayed({ dismissStartupSkeleton() }, 6500L)
         webView.loadUrl(initialUrl)
+        mainHandler.postDelayed({ AppUpdater.checkOnStartup(this, ioExecutor) }, 2200L)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1443,6 +1444,7 @@ class MainActivity : AppCompatActivity() {
             wasInPipMode = false
             clearResumeBarCandidate()
         }
+        AppUpdater.resumePendingInstallIfPermitted(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1928,6 +1930,15 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun isVideoSaved(videoId: String): Boolean =
             if (!isTrustedYouTubeOrigin()) false else RustBridge.nativeIsVideoSaved(videoId)
+
+        @JavascriptInterface
+        fun getAppVersionName(): String = AppUpdater.installedVersionName(this@MainActivity)
+
+        @JavascriptInterface
+        fun checkForUpdatesNow() {
+            if (!isTrustedYouTubeOrigin()) return
+            runOnUiThread { AppUpdater.checkManual(this@MainActivity, ioExecutor) }
+        }
 
         @JavascriptInterface
         fun consumePendingStartupPage(): String {

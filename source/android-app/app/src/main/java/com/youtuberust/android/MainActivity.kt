@@ -149,6 +149,8 @@ class MainActivity : AppCompatActivity() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
     private var isWebOverlayOpen: Boolean = false
+    @Volatile
+    private var pendingStartupPage: String = ""
     private var playbackServiceStarted: Boolean = false
     private var lastServiceSyncElapsedMs: Long = 0L
     private var lastPipRotDeg: Int = 0
@@ -445,6 +447,23 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (::webView.isInitialized) {
+                    webView.evaluateJavascript(
+                        "window.__yrHandleBackPress ? window.__yrHandleBackPress() : false;"
+                    ) { handled ->
+                        if (handled?.trim() == "true") return@evaluateJavascript
+                        saveVideoStateThen {
+                            if (customView != null) {
+                                exitHtmlFullscreen()
+                            } else if (webView.canGoBack()) {
+                                webView.goBack()
+                            } else {
+                                finish()
+                            }
+                        }
+                    }
+                    return
+                }
                 saveVideoStateThen {
                     if (customView != null) {
                         exitHtmlFullscreen()
@@ -457,14 +476,61 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        webView.loadUrl(resolveIncomingYouTubeUrl(intent) ?: YOUTUBE_MOBILE_URL)
+        val incomingUrl = resolveIncomingYouTubeUrl(intent)
+        if (incomingUrl != null) {
+            setIntent(Intent(Intent.ACTION_MAIN))
+            pendingStartupPage = ""
+            webView.loadUrl(incomingUrl)
+        } else {
+            webView.loadUrl(resolveStartupUrl())
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
         val url = resolveIncomingYouTubeUrl(intent) ?: return
+        setIntent(Intent(Intent.ACTION_MAIN))
+        pendingStartupPage = ""
         saveVideoStateThen { webView.loadUrl(url) }
+    }
+
+    private fun resolveStartupUrl(): String {
+        val raw = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_APP_SETTINGS, null)
+        val startupPage = runCatching {
+            if (raw.isNullOrBlank()) "home" else JSONObject(raw).optString("startupPage", "home")
+        }.getOrDefault("home")
+        return when (startupPage) {
+            "last_watched" -> {
+                pendingStartupPage = ""
+                resolveLatestWatchedVideoUrl() ?: YOUTUBE_MOBILE_URL
+            }
+            "saved" -> {
+                pendingStartupPage = "saved"
+                YOUTUBE_MOBILE_URL
+            }
+            else -> {
+                pendingStartupPage = ""
+                YOUTUBE_MOBILE_URL
+            }
+        }
+    }
+
+    private fun resolveLatestWatchedVideoUrl(): String? {
+        return runCatching {
+            val arr = org.json.JSONArray(RustBridge.nativeListVideoHistory())
+            if (arr.length() == 0) return null
+            val first = arr.optJSONObject(0) ?: return null
+            val savedUrl = first.optString("url", "").trim()
+            if (savedUrl.isNotEmpty() && isYouTubeHostUrl(savedUrl)) {
+                return savedUrl
+            }
+            val videoId = first.optString("videoId", "").trim()
+            if (videoId.isNotEmpty()) {
+                "https://m.youtube.com/watch?v=${Uri.encode(videoId)}"
+            } else {
+                null
+            }
+        }.getOrNull()
     }
 
     private fun saveVideoStateThen(action: () -> Unit) {
@@ -482,7 +548,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveIncomingYouTubeUrl(intent: Intent?): String? {
-        if (intent?.action != Intent.ACTION_VIEW) return null
+        if (intent == null) return null
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
+        if (intent.action != Intent.ACTION_VIEW) return null
         val uri = intent.data ?: return null
         val host = uri.host?.lowercase() ?: return null
         if (host == "youtu.be") {
@@ -1186,7 +1254,15 @@ class MainActivity : AppCompatActivity() {
         pushWebBackgroundState(true)
         thermalLogger.onStateUpdated("activity_change")
         runCatching { CookieManager.getInstance().flush() }
-        ioExecutor.execute { RustBridge.nativeFlushVideoState() }
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.__yrSaveVideoStateNow && window.__yrSaveVideoStateNow();"
+            ) {
+                ioExecutor.execute { RustBridge.nativeFlushVideoState() }
+            }
+        } else {
+            ioExecutor.execute { RustBridge.nativeFlushVideoState() }
+        }
         super.onPause()
     }
 
@@ -1637,6 +1713,42 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun loadVideoState(videoId: String): String =
             if (!isTrustedYouTubeOrigin()) "" else RustBridge.nativeLoadVideoState(videoId)
+
+        @JavascriptInterface
+        fun listVideoHistory(): String =
+            if (!isTrustedYouTubeOrigin()) "[]" else RustBridge.nativeListVideoHistory()
+
+        @JavascriptInterface
+        fun removeVideoHistory(videoId: String): String =
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeRemoveVideoHistory(videoId)
+
+        @JavascriptInterface
+        fun clearVideoHistory(): String =
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeClearVideoHistory()
+
+        @JavascriptInterface
+        fun listSavedVideos(): String =
+            if (!isTrustedYouTubeOrigin()) "[]" else RustBridge.nativeListSavedVideos()
+
+        @JavascriptInterface
+        fun saveVideoBookmark(videoId: String, payload: String): String =
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeSaveVideoBookmark(videoId, payload)
+
+        @JavascriptInterface
+        fun removeVideoBookmark(videoId: String): String =
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeRemoveVideoBookmark(videoId)
+
+        @JavascriptInterface
+        fun isVideoSaved(videoId: String): Boolean =
+            if (!isTrustedYouTubeOrigin()) false else RustBridge.nativeIsVideoSaved(videoId)
+
+        @JavascriptInterface
+        fun consumePendingStartupPage(): String {
+            if (!isTrustedYouTubeOrigin()) return ""
+            val page = pendingStartupPage
+            pendingStartupPage = ""
+            return page
+        }
 
         @JavascriptInterface
         fun saveDiagnosticReport(reportJson: String): String =

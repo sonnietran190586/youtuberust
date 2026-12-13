@@ -6,6 +6,7 @@
 
     const DEFAULT_SETTINGS = {
       language: 'system', // 'system' | 'vi' | 'en'
+      startupPage: 'home', // 'home' | 'last_watched' | 'saved'
       adblockEnabled: true,
       sponsorBlockEnabled: true,
       sponsorBlockCategories: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro'],
@@ -52,6 +53,8 @@
     let appSettings = { ...DEFAULT_SETTINGS };
     let settingsOpen = false;
     let settingsPage = 'home';
+    let currentBackTarget = null;
+    let openedStandaloneSaved = false;
     let alTab = 'general';
     let qualityTab = 'wifi';
     let lastNotiCheckStatus = '';
@@ -463,6 +466,7 @@
           String(Math.max(0, Math.min(1, (Number(appSettings.videoShadowOpacity) || 0) / 100)))
         );
       }
+      window.__yrLatestAppSettings = { ...appSettings };
       if (typeof window.__yrApplyAmbilightSettings === 'function') {
         window.__yrApplyAmbilightSettings(appSettings);
       }
@@ -604,6 +608,140 @@
           border-top: 1px solid #2E2E2E;
           padding: 0;
           box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.65);
+        }
+        #__yr_settings_sheet.yr-sheet-fullscreen {
+          max-width: 100%;
+          height: 100vh;
+          max-height: 100vh;
+          border-radius: 0;
+          border-top: 0;
+        }
+        #__yr_settings_sheet.yr-sheet-fullscreen .yr-sheet-handle {
+          display: none;
+        }
+        .yr-vlist {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          padding: 8px 0 16px;
+        }
+        .yr-vitem {
+          display: flex;
+          align-items: flex-start;
+          gap: 12px;
+          padding: 10px;
+          border-radius: 12px;
+          background: #1B1B1B;
+          border: 1px solid #292929;
+          cursor: pointer;
+        }
+        .yr-vitem:active {
+          background: #242424;
+        }
+        .yr-vthumb-wrap {
+          position: relative;
+          width: 120px;
+          height: 68px;
+          border-radius: 8px;
+          overflow: hidden;
+          background: #0D0D0D;
+          flex-shrink: 0;
+        }
+        .yr-vthumb {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .yr-vprog-track {
+          position: absolute;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          height: 3px;
+          background: rgba(255, 255, 255, 0.25);
+        }
+        .yr-vprog-bar {
+          height: 100%;
+          background: #FF3B30;
+        }
+        .yr-vmeta {
+          flex: 1 1 auto;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .yr-vtitle {
+          font-size: 14px;
+          font-weight: 600;
+          line-height: 1.3;
+          color: #FFFFFF;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          word-break: break-word;
+        }
+        .yr-vsub {
+          font-size: 12px;
+          color: #A8A8A8;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .yr-vchips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 5px;
+          margin-top: 2px;
+        }
+        .yr-vchip {
+          font-size: 11px;
+          color: #D6D6D6;
+          background: #262626;
+          border: 1px solid #353535;
+          border-radius: 6px;
+          padding: 2px 6px;
+        }
+        .yr-vdel {
+          width: 34px;
+          height: 34px;
+          border-radius: 999px;
+          border: 0;
+          background: transparent;
+          color: #9E9E9E;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+          cursor: pointer;
+        }
+        .yr-vdel:active {
+          background: #2C2C2C;
+          color: #FFFFFF;
+        }
+        .yr-empty-state {
+          padding: 40px 18px;
+          text-align: center;
+          color: #A0A0A0;
+          font-size: 14px;
+          line-height: 1.5;
+        }
+        #__yr_mini_toast {
+          position: fixed;
+          left: 50%;
+          bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+          transform: translateX(-50%);
+          z-index: 2147483647;
+          background: rgba(24, 24, 24, 0.96);
+          color: #FFFFFF;
+          border: 1px solid #3A3A3A;
+          border-radius: 999px;
+          padding: 10px 18px;
+          font: 600 13px/1.2 Roboto, system-ui, sans-serif;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+          pointer-events: none;
         }
         .yr-sheet-top {
           flex-shrink: 0;
@@ -869,7 +1007,7 @@
 
     const refreshBarAndFloatLabels = () => {
       const setLbl = document.getElementById('__yr_bar_set_lbl');
-      if (setLbl) setLbl.textContent = tr('Tùy chỉnh YoutubeRust', 'Customize YoutubeRust');
+      if (setLbl) setLbl.textContent = tr('Thiết lập', 'Config');
 
       const floatLbl = document.getElementById('__yr_float_pick_lbl');
       if (floatLbl) floatLbl.textContent = tr('Chọn vùng', 'Pick area');
@@ -961,7 +1099,7 @@
         );
         const setLabel = document.createElement('span');
         setLabel.id = '__yr_bar_set_lbl';
-        setLabel.textContent = tr('Tùy chỉnh YoutubeRust', 'Customize YoutubeRust');
+        setLabel.textContent = tr('Thiết lập', 'Config');
         setBtn.appendChild(setLabel);
         setBtn.onclick = () => openSettingsSheet('home');
 
@@ -1002,7 +1140,10 @@
       actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:14px';
       const makeButton = (label) => { const b=document.createElement('button'); b.type='button'; b.textContent=label; b.style.cssText='border:0;border-radius:9px;padding:10px 14px;background:#333;color:#fff;font-weight:600'; return b; };
       const cancel = makeButton(tr('Hủy','Cancel'));
-      cancel.onclick = () => overlay.remove();
+      cancel.onclick = () => {
+        overlay.remove();
+        syncNativeOverlayFlag();
+      };
       const save = makeButton(tr('Lưu báo cáo','Save report'));
       save.style.background = '#c5221f';
       save.onclick = () => {
@@ -1011,17 +1152,41 @@
         clone.querySelectorAll('script').forEach((el) => el.remove());
         clone.querySelectorAll('input,textarea').forEach((el) => { el.removeAttribute('value'); el.textContent=''; });
         let dom = clone.outerHTML.replace(/(SAPISID|APISID|SID|HSID|SSID|AUTHORIZATION|SAPISIDHASH)(\s*[:=]\s*)[^\s"'<>;,]+/gi, '$1$2[REDACTED]');
-        if (dom.length > 5_000_000) dom = dom.slice(0, 5_000_000) + '<!-- DOM truncated at 5MB -->';
+        if (dom.length > 1_200_000) dom = dom.slice(0, 1_200_000) + '<!-- DOM truncated -->';
         const cleanUrl = (() => { try { const u=new URL(location.href); for(const k of [...u.searchParams.keys()]) if(/token|auth|key|session|sig/i.test(k)) u.searchParams.set(k,'[REDACTED]'); return u.toString(); } catch (_) { return location.origin; } })();
         let nativeEvents=[];
         try { const raw=JSON.parse(window.AndroidBridge?.getNativeDiagnosticEvents?.() || '[]'); nativeEvents=Array.isArray(raw)?raw.map((event)=>{if(typeof event!=='string')return event;try{return JSON.parse(event);}catch(_){return {type:'native:unparsed-event'};}}):[]; } catch (_) {}
         const connection=navigator.connection || navigator.mozConnection || navigator.webkitConnection;
         const report = { createdAt:new Date().toISOString(), note:note.value, url:cleanUrl, title:document.title, userAgent:navigator.userAgent, viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio}, page:{readyState:document.readyState,visibility:document.visibilityState,fullscreen:Boolean(document.fullscreenElement),orientation:screen.orientation?.type||'unknown'}, network:{online:navigator.onLine,effectiveType:connection?.effectiveType||'unknown'}, video:video?{currentTime:video.currentTime,duration:video.duration,paused:video.paused,readyState:video.readyState,networkState:video.networkState,bufferedAhead:video.buffered.length?Math.max(0,video.buffered.end(video.buffered.length-1)-video.currentTime):0,playbackRate:video.playbackRate,videoWidth:video.videoWidth,videoHeight:video.videoHeight}:null, errors:diagnosticErrors.slice(), events:diagnosticEvents.slice(), nativeEvents, dom };
+        const MAX_REPORT_PAYLOAD_BYTES = 1_900_000;
+        const utf8ByteLength = (str) => {
+          try { return new TextEncoder().encode(str).length; } catch (_) { return str.length * 2; }
+        };
+        const DOM_OMITTED_MARKER = '<!-- DOM omitted to fit 2MB limit -->';
+        let serialized = JSON.stringify(report);
+        let guard = 0;
+        while (utf8ByteLength(serialized) > MAX_REPORT_PAYLOAD_BYTES && guard < 10) {
+          guard++;
+          const excess = utf8ByteLength(serialized) - MAX_REPORT_PAYLOAD_BYTES;
+          if (report.dom && report.dom !== DOM_OMITTED_MARKER) {
+            const nextLen = Math.max(0, report.dom.length - Math.max(excess, Math.ceil(report.dom.length * 0.25)) - 64);
+            report.dom = nextLen > 0 ? report.dom.slice(0, nextLen) + '<!-- DOM truncated to fit 2MB limit -->' : DOM_OMITTED_MARKER;
+          } else if (report.events.length > 50) {
+            report.events = report.events.slice(-Math.floor(report.events.length / 2));
+          } else if (report.nativeEvents.length > 50) {
+            report.nativeEvents = report.nativeEvents.slice(-Math.floor(report.nativeEvents.length / 2));
+          } else if (report.errors.length > 20) {
+            report.errors = report.errors.slice(-Math.floor(report.errors.length / 2));
+          } else {
+            break;
+          }
+          serialized = JSON.stringify(report);
+        }
         let result='';
-        try { result=window.AndroidBridge?.saveDiagnosticReport(JSON.stringify(report)) || ''; } catch (_) {}
+        try { result=window.AndroidBridge?.saveDiagnosticReport(serialized) || ''; } catch (_) {}
         hint.textContent = result && !result.startsWith('error:') ? tr(`Đã lưu báo cáo ${result} trên điện thoại.`,`Saved report ${result} on this phone.`) : tr('Không lưu được báo cáo. Thử lại sau.','Could not save the report. Please try again.');
         actions.replaceChildren(makeButton(tr('Đóng','Close')));
-        actions.firstChild.onclick=()=>overlay.remove();
+        actions.firstChild.onclick=()=>{ overlay.remove(); syncNativeOverlayFlag(); };
       };
       actions.append(cancel,save); card.append(title,hint,note,actions); overlay.appendChild(card); (document.fullscreenElement || document.body).appendChild(overlay); syncNativeOverlayFlag(); note.focus();
     };
@@ -1077,13 +1242,91 @@
         item.onclick = (event) => { event.preventDefault(); event.stopPropagation(); closeInfoMenu(); action(); };
         menu.appendChild(item);
       };
+      const showMiniToast = (msg) => {
+        ensureUiStyles();
+        document.getElementById('__yr_mini_toast')?.remove();
+        const t = document.createElement('div');
+        t.id = '__yr_mini_toast';
+        t.textContent = msg;
+        (document.fullscreenElement || document.body)?.appendChild(t);
+        setTimeout(() => t.remove(), 2200);
+      };
+
+      const getCurrentVideoForBookmark = () => {
+        if (typeof window.__yrGetCurrentVideoMetadata === 'function') {
+          const meta = window.__yrGetCurrentVideoMetadata();
+          if (meta && meta.videoId) return meta;
+        }
+        try {
+          const u = new URL(location.href);
+          let videoId = '';
+          let url = '';
+          if (u.pathname === '/watch') {
+            videoId = u.searchParams.get('v') || '';
+            if (videoId) url = `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+          } else if (u.pathname.startsWith('/shorts/')) {
+            videoId = u.pathname.split('/')[2] || '';
+            if (videoId) url = `https://m.youtube.com/shorts/${encodeURIComponent(videoId)}`;
+          }
+          if (!videoId) return null;
+          const title = String(document.title || '').replace(/ - YouTube$/i, '').trim();
+          return {
+            videoId,
+            title: title && title.toLowerCase() !== 'youtube' ? title : videoId,
+            author: '',
+            url,
+            thumbUrl: `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`,
+            durationSec: 0,
+          };
+        } catch (_) {
+          return null;
+        }
+      };
+
+      const curVid = getCurrentVideoForBookmark();
+      const alreadySaved = Boolean(
+        curVid &&
+        window.AndroidBridge &&
+        typeof window.AndroidBridge.isVideoSaved === 'function' &&
+        window.AndroidBridge.isVideoSaved(curVid.videoId)
+      );
+      row(
+        alreadySaved ? tr('Bỏ lưu video', 'Remove saved video') : tr('Lưu video', 'Save video'),
+        () => {
+          const meta = getCurrentVideoForBookmark();
+          if (!meta || !meta.videoId) {
+            showMiniToast(tr('Hãy mở một video để lưu', 'Open a video to save it'));
+            return;
+          }
+          if (alreadySaved) {
+            try {
+              window.AndroidBridge?.removeVideoBookmark?.(meta.videoId);
+              showMiniToast(tr('Đã xóa khỏi Video đã lưu', 'Removed from Saved videos'));
+            } catch (_) {}
+          } else {
+            try {
+              window.AndroidBridge?.saveVideoBookmark?.(
+                meta.videoId,
+                JSON.stringify({
+                  title: meta.title || meta.videoId,
+                  author: meta.author || '',
+                  url: meta.url || `https://m.youtube.com/watch?v=${encodeURIComponent(meta.videoId)}`,
+                  thumbUrl: meta.thumbUrl || `https://i.ytimg.com/vi/${encodeURIComponent(meta.videoId)}/hqdefault.jpg`,
+                  durationSec: Number(meta.durationSec) || 0,
+                })
+              );
+              showMiniToast(tr('Đã lưu video', 'Video saved'));
+            } catch (_) {}
+          }
+        }
+      );
       row(tr('Chặn phần tử','Block element'), startTouchElementPicker);
       row(tr('Báo lỗi','Report'), openReportDialog);
       row(tr('Tải lại trang','Reload page'), () => {
         if (window.AndroidBridge && typeof window.AndroidBridge.reloadPage === 'function') window.AndroidBridge.reloadPage();
         else location.reload();
       });
-      row(tr('Tùy chỉnh ứng dụng','App settings'), () => openSettingsSheet('home'));
+      row(tr('Thiết lập','Config'), () => openSettingsSheet('home'));
       (document.fullscreenElement || document.body).appendChild(menu);
       syncNativeOverlayFlag();
     };
@@ -1462,6 +1705,10 @@
     };
 
     const buildSheetLayout = (sheet, titleText, backTarget, extraTopEl) => {
+      currentBackTarget = backTarget || null;
+      const isFullScreenPage = settingsPage === 'saved' || settingsPage === 'history';
+      sheet.classList.toggle('yr-sheet-fullscreen', isFullScreenPage);
+
       const top = document.createElement('div');
       top.className = 'yr-sheet-top';
 
@@ -1687,6 +1934,67 @@
       return tr(`Theo hệ thống (${sysName})`, `System default (${sysName})`);
     };
 
+    const getStartupPageSummary = () => {
+      if (appSettings.startupPage === 'last_watched') return tr('Video mới xem', 'Last watched video');
+      if (appSettings.startupPage === 'saved') return tr('Đã lưu', 'Saved videos');
+      return tr('Trang chủ', 'Home');
+    };
+
+    const readSavedVideosList = () => {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.listSavedVideos === 'function') {
+          const parsed = JSON.parse(window.AndroidBridge.listSavedVideos() || '[]');
+          return Array.isArray(parsed) ? parsed : [];
+        }
+      } catch (_) {}
+      return [];
+    };
+
+    const readHistoryList = () => {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.listVideoHistory === 'function') {
+          const parsed = JSON.parse(window.AndroidBridge.listVideoHistory() || '[]');
+          return Array.isArray(parsed) ? parsed : [];
+        }
+      } catch (_) {}
+      return [];
+    };
+
+    const formatTimeSec = (sec) => {
+      const total = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(total / 3600);
+      const m = Math.floor((total % 3600) / 60);
+      const s = total % 60;
+      const pad = (n) => (n < 10 ? `0${n}` : String(n));
+      return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+    };
+
+    const formatEpochSec = (epochSec) => {
+      const sec = Number(epochSec) || 0;
+      if (sec <= 0) return '';
+      try {
+        const d = new Date(sec * 1000);
+        const pad = (n) => (n < 10 ? `0${n}` : String(n));
+        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      } catch (_) {
+        return '';
+      }
+    };
+
+    const navigateToVideoUrl = (url, videoId) => {
+      const target =
+        typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)?youtube\.com\//i.test(url)
+          ? url
+          : videoId
+            ? `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}`
+            : 'https://m.youtube.com/';
+      try {
+        if (typeof window.__yrSaveVideoStateNow === 'function') window.__yrSaveVideoStateNow();
+      } catch (_) {}
+      closeSettingsSheet();
+      location.href = target;
+    };
+
     const renderSettingsContent = (sheet) => {
       while (sheet.firstChild) sheet.removeChild(sheet.firstChild);
       const status = getRustStatus();
@@ -1704,7 +2012,50 @@
 
       // === 1. SETTINGS HUB ===
       if (settingsPage === 'home') {
-        const body = buildSheetLayout(sheet, tr('Tùy chỉnh YoutubeRust', 'Customize YoutubeRust'), null, null);
+        openedStandaloneSaved = false;
+        const savedVideos = readSavedVideosList();
+        const historyVideos = readHistoryList();
+        const body = buildSheetLayout(sheet, tr('Thiết lập', 'Config'), null, null);
+
+        body.appendChild(
+          buildHubRow(
+            'M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z',
+            tr('Video đã lưu', 'Saved videos'),
+            savedVideos.length > 0
+              ? tr(`${savedVideos.length} video đã đánh dấu`, `${savedVideos.length} bookmarked videos`)
+              : tr('Chưa có video nào được lưu', 'No bookmarked videos yet'),
+            () => {
+              settingsPage = 'saved';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z',
+            tr('Lịch sử đã xem (30 ngày)', 'Watch history (30 days)'),
+            historyVideos.length > 0
+              ? tr(`${historyVideos.length} video trong 30 ngày qua`, `${historyVideos.length} videos in the last 30 days`)
+              : tr('Chưa có lịch sử phát video', 'No watch history yet'),
+            () => {
+              settingsPage = 'history';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
+            tr('Trang khi mở ứng dụng', 'Startup page'),
+            getStartupPageSummary(),
+            () => {
+              settingsPage = 'startup_page';
+              renderSettingsContent(sheet);
+            }
+          )
+        );
 
         body.appendChild(
           buildHubRow(
@@ -1814,6 +2165,269 @@
         return;
       }
 
+      // === 1A. SAVED VIDEOS (FULL-SCREEN BOOKMARK LIST) ===
+      if (settingsPage === 'saved') {
+        const backPage = openedStandaloneSaved ? null : 'home';
+        const body = buildSheetLayout(sheet, tr('Video đã lưu', 'Saved videos'), backPage, null);
+        const items = readSavedVideosList();
+        if (items.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'yr-empty-state';
+          empty.textContent = tr(
+            'Chưa có video nào được lưu. Khi xem video, bấm nút logo R ở góc trên rồi chọn "Lưu video".',
+            'No saved videos yet. While watching a video, tap the R logo button and choose "Save video".'
+          );
+          body.appendChild(empty);
+          return;
+        }
+        const listEl = document.createElement('div');
+        listEl.className = 'yr-vlist';
+        for (const item of items) {
+          const vid = String(item.videoId || '');
+          const card = document.createElement('div');
+          card.className = 'yr-vitem';
+          card.onclick = () => navigateToVideoUrl(item.url, vid);
+
+          const thumbWrap = document.createElement('div');
+          thumbWrap.className = 'yr-vthumb-wrap';
+          const img = document.createElement('img');
+          img.className = 'yr-vthumb';
+          img.loading = 'lazy';
+          img.src =
+            (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('https://'))
+              ? item.thumbUrl
+              : `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
+          thumbWrap.appendChild(img);
+
+          const meta = document.createElement('div');
+          meta.className = 'yr-vmeta';
+          const titleEl = document.createElement('div');
+          titleEl.className = 'yr-vtitle';
+          titleEl.textContent = item.title || vid;
+          meta.appendChild(titleEl);
+
+          const subParts = [];
+          if (item.author) subParts.push(item.author);
+          const savedStr = formatEpochSec(item.savedAt);
+          if (savedStr) subParts.push(savedStr);
+          if (subParts.length > 0) {
+            const subEl = document.createElement('div');
+            subEl.className = 'yr-vsub';
+            subEl.textContent = subParts.join(' · ');
+            meta.appendChild(subEl);
+          }
+
+          if (Number(item.durationSec) > 0) {
+            const chips = document.createElement('div');
+            chips.className = 'yr-vchips';
+            const durChip = document.createElement('span');
+            durChip.className = 'yr-vchip';
+            durChip.textContent = formatTimeSec(item.durationSec);
+            chips.appendChild(durChip);
+            meta.appendChild(chips);
+          }
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'yr-vdel';
+          delBtn.setAttribute('aria-label', tr('Xóa khỏi đã lưu', 'Remove bookmark'));
+          delBtn.appendChild(
+            svgIcon('M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', 18)
+          );
+          delBtn.onclick = (e) => {
+            e.stopPropagation();
+            try {
+              window.AndroidBridge?.removeVideoBookmark?.(vid);
+            } catch (_) {}
+            renderSettingsContent(sheet);
+          };
+
+          card.appendChild(thumbWrap);
+          card.appendChild(meta);
+          card.appendChild(delBtn);
+          listEl.appendChild(card);
+        }
+        body.appendChild(listEl);
+        return;
+      }
+
+      // === 1B. WATCH HISTORY (30 DAYS, FULL-SCREEN LIST) ===
+      if (settingsPage === 'history') {
+        const items = readHistoryList();
+        let clearWrap = null;
+        if (items.length > 0) {
+          clearWrap = document.createElement('div');
+          clearWrap.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+          const countEl = document.createElement('div');
+          countEl.style.cssText = 'font-size:12px;color:#A8A8A8;';
+          countEl.textContent = tr(
+            `${items.length} video (tự xóa sau 30 ngày)`,
+            `${items.length} videos (kept for 30 days)`
+          );
+          const clearBtn = document.createElement('button');
+          clearBtn.type = 'button';
+          clearBtn.textContent = tr('Xóa lịch sử', 'Clear history');
+          clearBtn.style.cssText =
+            'border:1px solid #3A3A3A;background:#202020;color:#FF6B63;border-radius:999px;padding:6px 12px;font:600 12px/1 Roboto,system-ui,sans-serif;cursor:pointer;';
+          clearBtn.onclick = () => {
+            try {
+              window.AndroidBridge?.clearVideoHistory?.();
+            } catch (_) {}
+            renderSettingsContent(sheet);
+          };
+          clearWrap.appendChild(countEl);
+          clearWrap.appendChild(clearBtn);
+        }
+        const body = buildSheetLayout(sheet, tr('Lịch sử đã xem', 'Watch history'), 'home', clearWrap);
+        if (items.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'yr-empty-state';
+          empty.textContent = tr(
+            'Chưa có video nào trong lịch sử 30 ngày qua.',
+            'No watched videos recorded in the last 30 days.'
+          );
+          body.appendChild(empty);
+          return;
+        }
+        const listEl = document.createElement('div');
+        listEl.className = 'yr-vlist';
+        for (const item of items) {
+          const vid = String(item.videoId || '');
+          const posSec = Number(item.positionSec) || 0;
+          const durSec = Number(item.durationSec) || 0;
+          const pct = durSec > 0 ? Math.max(0, Math.min(100, (posSec / durSec) * 100)) : 0;
+
+          const card = document.createElement('div');
+          card.className = 'yr-vitem';
+          card.onclick = () => navigateToVideoUrl(item.url, vid);
+
+          const thumbWrap = document.createElement('div');
+          thumbWrap.className = 'yr-vthumb-wrap';
+          const img = document.createElement('img');
+          img.className = 'yr-vthumb';
+          img.loading = 'lazy';
+          img.src =
+            (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('https://'))
+              ? item.thumbUrl
+              : `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
+          thumbWrap.appendChild(img);
+          if (pct > 0) {
+            const track = document.createElement('div');
+            track.className = 'yr-vprog-track';
+            const bar = document.createElement('div');
+            bar.className = 'yr-vprog-bar';
+            bar.style.width = `${pct.toFixed(1)}%`;
+            track.appendChild(bar);
+            thumbWrap.appendChild(track);
+          }
+
+          const meta = document.createElement('div');
+          meta.className = 'yr-vmeta';
+          const titleEl = document.createElement('div');
+          titleEl.className = 'yr-vtitle';
+          titleEl.textContent = item.title || vid;
+          meta.appendChild(titleEl);
+
+          const subParts = [];
+          if (item.author) subParts.push(item.author);
+          const updStr = formatEpochSec(item.updatedAt);
+          if (updStr) subParts.push(updStr);
+          if (subParts.length > 0) {
+            const subEl = document.createElement('div');
+            subEl.className = 'yr-vsub';
+            subEl.textContent = subParts.join(' · ');
+            meta.appendChild(subEl);
+          }
+
+          const chips = document.createElement('div');
+          chips.className = 'yr-vchips';
+          const addChip = (text) => {
+            const c = document.createElement('span');
+            c.className = 'yr-vchip';
+            c.textContent = text;
+            chips.appendChild(c);
+          };
+          if (durSec > 0) {
+            addChip(`${formatTimeSec(posSec)} / ${formatTimeSec(durSec)}`);
+          } else if (posSec > 0) {
+            addChip(formatTimeSec(posSec));
+          }
+          const rate = Number(item.playbackRate) || 1;
+          if (Math.abs(rate - 1) >= 0.05) {
+            addChip(`${rate}x`);
+          }
+          const rot = Number(item.rotationDeg) || 0;
+          if (rot !== 0) {
+            addChip(`${rot}°`);
+          }
+          if (item.paused) {
+            addChip(tr('Tạm dừng', 'Paused'));
+          }
+          if (chips.childNodes.length > 0) meta.appendChild(chips);
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'yr-vdel';
+          delBtn.setAttribute('aria-label', tr('Xóa khỏi lịch sử', 'Remove from history'));
+          delBtn.appendChild(
+            svgIcon('M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', 18)
+          );
+          delBtn.onclick = (e) => {
+            e.stopPropagation();
+            try {
+              window.AndroidBridge?.removeVideoHistory?.(vid);
+            } catch (_) {}
+            renderSettingsContent(sheet);
+          };
+
+          card.appendChild(thumbWrap);
+          card.appendChild(meta);
+          card.appendChild(delBtn);
+          listEl.appendChild(card);
+        }
+        body.appendChild(listEl);
+        return;
+      }
+
+      // === 1C. STARTUP PAGE SUB-PAGE ===
+      if (settingsPage === 'startup_page') {
+        const body = buildSheetLayout(sheet, tr('Trang khi mở ứng dụng', 'Startup page'), 'home', null);
+        const secStart = makeSec(tr('Chọn trang mở mặc định', 'Choose default launch screen'));
+        for (const opt of [
+          {
+            id: 'home',
+            label: tr('Trang chủ', 'Home'),
+            desc: tr('Mở thẳng trang chủ YouTube khi vào ứng dụng.', 'Open the YouTube home feed on launch.'),
+          },
+          {
+            id: 'last_watched',
+            label: tr('Video mới xem', 'Last watched video'),
+            desc: tr(
+              'Mở lại video bạn vừa xem gần nhất cùng vị trí, tốc độ và góc xoay đã lưu.',
+              'Reopen your most recently watched video with saved position, speed, and rotation.'
+            ),
+          },
+          {
+            id: 'saved',
+            label: tr('Đã lưu', 'Saved videos'),
+            desc: tr(
+              'Mở thẳng trang danh sách Video đã lưu của ứng dụng.',
+              'Open the app\'s Saved Videos bookmark list directly on launch.'
+            ),
+          },
+        ]) {
+          secStart.appendChild(
+            buildRadioRow(opt.label, opt.desc, (appSettings.startupPage || 'home') === opt.id, () => {
+              appSettings.startupPage = opt.id;
+              saveSettings();
+              renderSettingsContent(sheet);
+            })
+          );
+        }
+        body.appendChild(secStart);
+        return;
+      }
+
       // === 2. PLAYER & INTERFACE (MERGED) ===
       if (settingsPage === 'player_interface') {
         const body = buildSheetLayout(
@@ -1892,8 +2506,8 @@
             'M9 11.24V7.5C9 6.12 10.12 5 11.5 5S14 6.12 14 7.5v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63l-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.27.65.44 1.06.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.01-.07.02-.14.02-.2 0-.62-.38-1.16-.91-1.38z',
             tr('Điều khiển & Cử chỉ', 'Controls & Gestures'),
             tr(
-              'Vuốt Fullscreen · Pause 1 phút chạy nền · Ẩn nút 15s · Chia sẻ',
-              'Fullscreen swipes · 1-min pause bg play · 15s auto-hide · Share'
+              'Vuốt Fullscreen · Pause 1 phút chạy nền · Ẩn nút 5s · Chia sẻ',
+              'Fullscreen swipes · 1-min pause bg play · 5s auto-hide · Share'
             ),
             () => {
               settingsPage = 'controls_gestures';
@@ -2107,10 +2721,10 @@
 
         addToggleRow(
           secP,
-          tr('Tự ẩn nút điều khiển sau 15 giây', 'Auto-hide controls after 15s'),
+          tr('Tự ẩn nút điều khiển sau 5 giây', 'Auto-hide controls after 5s'),
           tr(
-            'Khi đang phát và không chạm vào video trong 15s, tự ẩn cụm nút điều khiển.',
-            'Hides player overlay controls after 15s of inactivity while playing.'
+            'Khi đang phát và không chạm vào video trong 5s, tự ẩn cụm nút điều khiển.',
+            'Hides player overlay controls after 5s of inactivity while playing.'
           ),
           appSettings.controlsAutoHide15s !== false,
           (next) => {
@@ -2750,9 +3364,34 @@
 
     window.__yrOpenAmbilightSettings = () => openSettingsSheet('ambilight');
     window.__yrOpenAppSettings = (page) => openSettingsSheet(page || 'home');
+    window.__yrHandleBackPress = () => {
+      const reportDlg = document.getElementById('__yr_report_dialog');
+      if (reportDlg) {
+        reportDlg.remove();
+        syncNativeOverlayFlag();
+        return true;
+      }
+      if (document.getElementById('__yr_info_menu')) {
+        closeInfoMenu();
+        return true;
+      }
+      if (settingsOpen) {
+        if (currentBackTarget) {
+          settingsPage = currentBackTarget;
+          const sheet = document.getElementById('__yr_settings_sheet');
+          if (sheet) renderSettingsContent(sheet);
+        } else {
+          closeSettingsSheet();
+        }
+        return true;
+      }
+      return false;
+    };
 
     const closeSettingsSheet = () => {
       settingsOpen = false;
+      currentBackTarget = null;
+      openedStandaloneSaved = false;
       if (window.AndroidBridge && typeof window.AndroidBridge.setWebOverlayOpen === 'function') {
         lastReportedOverlayOpen = false;
         window.AndroidBridge.setWebOverlayOpen(false);
@@ -2768,6 +3407,15 @@
       syncBottomBar();
       syncFloatPicker();
       syncTopbarInfoButton();
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.consumePendingStartupPage === 'function') {
+          const pending = window.AndroidBridge.consumePendingStartupPage();
+          if (pending === 'saved') {
+            openedStandaloneSaved = true;
+            openSettingsSheet('saved');
+          }
+        }
+      } catch (_) {}
     };
 
     if (document.body) {

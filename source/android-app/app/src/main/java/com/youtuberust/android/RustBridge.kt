@@ -21,5 +21,12 @@ object RustBridge {
     external fun nativeSaveVideoState(videoId: String, payload: String): String
     external fun nativeLoadVideoState(videoId: String): String
     external fun nativeFlushVideoState()
+    external fun nativeListVideoHistory(): String
+    external fun nativeRemoveVideoHistory(videoId: String): String
+    external fun nativeClearVideoHistory(): String
+    external fun nativeListSavedVideos(): String
+    external fun nativeSaveVideoBookmark(videoId: String, payload: String): String
+    external fun nativeRemoveVideoBookmark(videoId: String): String
+    external fun nativeIsVideoSaved(videoId: String): Boolean
     external fun nativeSaveDiagnosticReport(payload: String): String
 }

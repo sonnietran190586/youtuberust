@@ -30,6 +30,26 @@
       alDebanding: 30,
     };
 
+    const numOr = (v, def) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : def;
+    };
+
+    const hydrateCfgFromSaved = () => {
+      try {
+        let saved = window.__yrLatestAppSettings;
+        if (!saved && window.AndroidBridge && typeof window.AndroidBridge.getAppSettingsJson === 'function') {
+          const raw = window.AndroidBridge.getAppSettingsJson();
+          if (raw) saved = JSON.parse(raw);
+        }
+        if (saved && typeof saved === 'object') {
+          Object.assign(cfg, saved);
+          cfg.autoCropBlackBars = cfg.autoCropBlackBars !== false;
+        }
+      } catch (_) {}
+    };
+    hydrateCfgFromSaved();
+
     window.__yrBarState = { hPct: 0, vPct: 0, fillActive: false, locked: false };
 
     const getVideoId = () => {
@@ -824,14 +844,14 @@
       gl.uniform2f(uBlend.uCropMax, 1 - vC, 1 - hC);
 
       const fadeAlpha = cfg.alFrameBlending
-        ? 1.0 - (Number(cfg.alFrameBlendingSmoothness) || 80) / 110
-        : 1.0 - (Number(cfg.alFrameFading) || 0) / 110;
+        ? 1.0 - numOr(cfg.alFrameBlendingSmoothness, 80) / 110
+        : 1.0 - numOr(cfg.alFrameFading, 0) / 110;
       gl.uniform1f(uBlend.uFadeAlpha, Math.max(0.05, fadeAlpha));
-      gl.uniform1f(uBlend.uFlicker, (Number(cfg.alFlickerReduction) || 0) / 100);
-      gl.uniform1f(uBlend.uBrightness, (Number(cfg.alBrightness) || 100) / 100);
-      gl.uniform1f(uBlend.uContrast, (Number(cfg.alContrast) || 100) / 100);
-      gl.uniform1f(uBlend.uVibrance, (Number(cfg.alVibrance) || 100) / 100);
-      gl.uniform1f(uBlend.uSaturation, (Number(cfg.alSaturation) || 100) / 100);
+      gl.uniform1f(uBlend.uFlicker, numOr(cfg.alFlickerReduction, 0) / 100);
+      gl.uniform1f(uBlend.uBrightness, Math.max(0, numOr(cfg.alBrightness, 100)) / 100);
+      gl.uniform1f(uBlend.uContrast, Math.max(0, numOr(cfg.alContrast, 100)) / 100);
+      gl.uniform1f(uBlend.uVibrance, Math.max(0, numOr(cfg.alVibrance, 100)) / 100);
+      gl.uniform1f(uBlend.uSaturation, Math.max(0, numOr(cfg.alSaturation, 100)) / 100);
       gl.uniform1f(uBlend.uFirstFrame, firstFrame ? 1.0 : 0.0);
       drawQuad(progBlend);
       firstFrame = false;
@@ -853,11 +873,11 @@
         videoRectNorm.x1,
         videoRectNorm.y1
       );
-      gl.uniform1f(uProject.uEdgeStep, Math.max(0.04, (Number(cfg.alEdge) || 12) / 100));
+      gl.uniform1f(uProject.uEdgeStep, Math.max(0.04, numOr(cfg.alEdge, 12) / 100));
       drawQuad(progProject);
 
       // Passes 2..4: 3 cascading H+V separable Gaussian blur passes BEFORE shadow
-      const blurVal = Math.max(0, Number(cfg.alBlur) || 0);
+      const blurVal = Math.max(0, numOr(cfg.alBlur, 0));
       const blurBase = (blurVal / 100) * 2.6;
       let currentTex = projTex;
       if (blurBase > 0.04) {
@@ -886,7 +906,7 @@
       }
 
       // Pass 5: Exact desktop ProjectorShadow curve + OLED debanding -> screen canvas
-      const spreadPct = Math.max(5, Number(cfg.alSpread) || 35) / 100;
+      const spreadPct = Math.max(5, numOr(cfg.alSpread, 35)) / 100;
       const aspect = alCanvas.height / Math.max(1, alCanvas.width);
       const spreadUvy = Math.max(0.06, Math.min(0.85, spreadPct * 0.98));
       const spreadUvx = Math.max(0.06, Math.min(0.85, spreadUvy * Math.max(0.45, Math.min(2.2, aspect))));
@@ -914,9 +934,9 @@
         cfg.alDirLeft ? 1.0 : 0.0
       );
       gl.uniform2f(uOut.uSpreadUv, spreadUvx, spreadUvy);
-      gl.uniform1f(uOut.uFadeStart, (Number(cfg.alSpreadFadeStart) || 15) / 100);
-      gl.uniform1f(uOut.uFadeCurve, Math.max(1, Number(cfg.alSpreadFadeCurve) || 35));
-      gl.uniform1f(uOut.uDebanding, (Number(cfg.alDebanding) || 0) / 100);
+      gl.uniform1f(uOut.uFadeStart, numOr(cfg.alSpreadFadeStart, 15) / 100);
+      gl.uniform1f(uOut.uFadeCurve, Math.max(1, numOr(cfg.alSpreadFadeCurve, 35)));
+      gl.uniform1f(uOut.uDebanding, Math.max(0, numOr(cfg.alDebanding, 0)) / 100);
       drawQuad(progOut);
 
       lastRenderInfo = {
@@ -1114,7 +1134,7 @@
         return;
       }
 
-      const fpsCfg = Math.max(1, Math.min(60, Number(cfg.alFpsLimit) || 30));
+      const fpsCfg = Math.max(1, Math.min(60, numOr(cfg.alFpsLimit, 30)));
       let fps = Math.min(fpsCfg, 30);
       if (cfg.alEnergySaver && fps > 20) {
         fps = 20;
@@ -1136,6 +1156,20 @@
       lastStaticKey = '';
       if (document.fullscreenElement) {
         scheduleAlFrame();
+        setTimeout(() => {
+          if (document.fullscreenElement) {
+            lastRectMeasureAt = 0;
+            lastStaticKey = '';
+            scheduleAlFrame();
+          }
+        }, 250);
+        setTimeout(() => {
+          if (document.fullscreenElement) {
+            lastRectMeasureAt = 0;
+            lastStaticKey = '';
+            scheduleAlFrame();
+          }
+        }, 550);
       } else {
         stopAlLoop();
         stopFsChargeTimer();

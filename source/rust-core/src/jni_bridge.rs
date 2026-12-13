@@ -93,6 +93,76 @@ pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeFlushVideoS
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeListVideoHistory(
+    mut env: JNIEnv, _class: JClass,
+) -> jstring {
+    let Some(core) = CORE.get() else { return make_jstring(&mut env, "[]"); };
+    let result = local_store::list_video_history(&core.data_dir);
+    make_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeRemoveVideoHistory(
+    mut env: JNIEnv, _class: JClass, id: JString,
+) -> jstring {
+    let Some(core) = CORE.get() else { return make_jstring(&mut env, "not initialized"); };
+    let result = local_store::remove_video_history_item(&core.data_dir, &read_jstring(&mut env, &id));
+    make_jstring(&mut env, result.err().as_deref().unwrap_or(""))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeClearVideoHistory(
+    mut env: JNIEnv, _class: JClass,
+) -> jstring {
+    let Some(core) = CORE.get() else { return make_jstring(&mut env, "not initialized"); };
+    let result = local_store::clear_video_history(&core.data_dir);
+    make_jstring(&mut env, result.err().as_deref().unwrap_or(""))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeListSavedVideos(
+    mut env: JNIEnv, _class: JClass,
+) -> jstring {
+    let Some(core) = CORE.get() else { return make_jstring(&mut env, "[]"); };
+    let result = local_store::list_saved_videos(&core.data_dir);
+    make_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeSaveVideoBookmark(
+    mut env: JNIEnv, _class: JClass, id: JString, payload: JString,
+) -> jstring {
+    let Some(core) = CORE.get() else { return make_jstring(&mut env, "not initialized"); };
+    let result = local_store::save_video_bookmark(
+        &core.data_dir,
+        &read_jstring(&mut env, &id),
+        &read_jstring(&mut env, &payload),
+    );
+    make_jstring(&mut env, result.err().as_deref().unwrap_or(""))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeRemoveVideoBookmark(
+    mut env: JNIEnv, _class: JClass, id: JString,
+) -> jstring {
+    let Some(core) = CORE.get() else { return make_jstring(&mut env, "not initialized"); };
+    let result = local_store::remove_video_bookmark(&core.data_dir, &read_jstring(&mut env, &id));
+    make_jstring(&mut env, result.err().as_deref().unwrap_or(""))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeIsVideoSaved(
+    mut env: JNIEnv, _class: JClass, id: JString,
+) -> jboolean {
+    let Some(core) = CORE.get() else { return JNI_FALSE; };
+    if local_store::is_video_saved(&core.data_dir, &read_jstring(&mut env, &id)) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_youtuberust_android_RustBridge_nativeSaveDiagnosticReport(
     mut env: JNIEnv, _class: JClass, payload: JString,
 ) -> jstring {

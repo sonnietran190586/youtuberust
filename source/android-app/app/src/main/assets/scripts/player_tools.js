@@ -1073,6 +1073,94 @@
       syncLandscapeFullscreenBar();
     };
 
+    const getVideoMetadata = (expectedVideoId) => {
+      const id = String(expectedVideoId || getVideoId() || '').trim();
+      let title = '';
+      let author = '';
+      let thumbUrl = '';
+      let playerVideoId = '';
+
+      const currentUrlId = getVideoId() || '';
+      const sameAsLocation = !id || !currentUrlId || id === currentUrlId;
+      const isShorts = sameAsLocation && location.pathname.startsWith('/shorts/');
+
+      if (!isShorts) {
+        try {
+          const mp = document.getElementById('movie_player');
+          const vd = mp && typeof mp.getVideoData === 'function' ? mp.getVideoData() : null;
+          if (vd && typeof vd === 'object') {
+            playerVideoId = String(vd.video_id || '').trim();
+            if (!id || !playerVideoId || playerVideoId === id) {
+              if (typeof vd.title === 'string' && vd.title.trim()) title = vd.title.trim();
+              if (typeof vd.author === 'string' && vd.author.trim()) author = vd.author.trim();
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (sameAsLocation) {
+        try {
+          const ms = navigator.mediaSession?.metadata;
+          if (!title && typeof ms?.title === 'string' && ms.title.trim()) title = ms.title.trim();
+          if (!author && typeof ms?.artist === 'string' && ms.artist.trim()) author = ms.artist.trim();
+          const arts = ms?.artwork;
+          if (Array.isArray(arts) && arts.length) {
+            let bestW = -1;
+            for (const item of arts) {
+              const src = typeof item?.src === 'string' ? item.src : '';
+              if (!src.startsWith('https://')) continue;
+              const w = parseInt(String(item.sizes || '').split('x')[0], 10) || 0;
+              if (w >= bestW) {
+                bestW = w;
+                thumbUrl = src;
+              }
+            }
+          }
+        } catch (_) {}
+
+        if (!title) {
+          const titleEl =
+            document.querySelector('h2.slim-video-information-title .yt-core-attributed-string') ||
+            document.querySelector('ytm-slim-video-information-renderer h2') ||
+            document.querySelector('h1.ytd-watch-metadata yt-formatted-string');
+          const domTitle = (titleEl && titleEl.textContent ? titleEl.textContent : '').trim();
+          if (domTitle) title = domTitle;
+        }
+        if (!title) {
+          const docTitle = String(document.title || '').replace(/ - YouTube$/i, '').trim();
+          if (docTitle && docTitle.toLowerCase() !== 'youtube') title = docTitle;
+        }
+        if (!author) {
+          const authorEl =
+            document.querySelector('.slim-owner-icon-and-title .yt-core-attributed-string') ||
+            document.querySelector('ytm-slim-owner-renderer .yt-core-attributed-string') ||
+            document.querySelector('#owner #channel-name a');
+          const domAuthor = (authorEl && authorEl.textContent ? authorEl.textContent : '').trim();
+          if (domAuthor) author = domAuthor;
+        }
+      }
+
+      if (!thumbUrl && id) {
+        thumbUrl = `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`;
+      }
+      const url = id
+        ? isShorts
+          ? `https://m.youtube.com/shorts/${encodeURIComponent(id)}`
+          : `https://m.youtube.com/watch?v=${encodeURIComponent(id)}`
+        : '';
+      return { videoId: id, playerVideoId, title, author, thumbUrl, url };
+    };
+
+    window.__yrGetCurrentVideoMetadata = () => {
+      const meta = getVideoMetadata(getVideoId());
+      const { video } = getPlayerElements();
+      return {
+        ...meta,
+        durationSec: video && Number.isFinite(video.duration) && video.duration > 0 ? Number(video.duration) : 0,
+        positionSec: video && Number.isFinite(video.currentTime) ? Number(video.currentTime) : 0,
+      };
+    };
+
     const reportPlaybackState = () => {
       if (!window.AndroidBridge || typeof window.AndroidBridge.onPlaybackStateChanged !== 'function') {
         return;
@@ -1086,34 +1174,11 @@
         video && Number.isFinite(video.duration) && video.duration > 0
           ? Math.round(video.duration * 1000)
           : 0;
-      const titleEl =
-        document.querySelector('h2.slim-video-information-title .yt-core-attributed-string') ||
-        document.querySelector('h1.ytd-watch-metadata yt-formatted-string') ||
-        document.querySelector('title');
-      const authorEl =
-        document.querySelector('.slim-owner-icon-and-title .yt-core-attributed-string') ||
-        document.querySelector('#owner #channel-name a');
-      const title = (titleEl && titleEl.textContent ? titleEl.textContent : document.title || 'YoutubeRust')
-        .replace(/ - YouTube$/i, '')
-        .trim();
-      const author = (authorEl && authorEl.textContent ? authorEl.textContent : 'YouTube').trim();
       const videoId = getVideoId() || '';
-      let thumbUrl = '';
-      try {
-        const arts = navigator.mediaSession?.metadata?.artwork;
-        if (Array.isArray(arts) && arts.length) {
-          let bestW = -1;
-          for (const item of arts) {
-            const src = typeof item?.src === 'string' ? item.src : '';
-            if (!src.startsWith('https://')) continue;
-            const w = parseInt(String(item.sizes || '').split('x')[0], 10) || 0;
-            if (w >= bestW) {
-              bestW = w;
-              thumbUrl = src;
-            }
-          }
-        }
-      } catch (_) {}
+      const meta = getVideoMetadata(videoId);
+      const title = meta.title || 'YoutubeRust';
+      const author = meta.author || 'YouTube';
+      const thumbUrl = meta.thumbUrl || '';
       window.AndroidBridge.onPlaybackStateChanged(playing, title, author, vw, vh, rotationDeg, posMs, durMs, videoId, thumbUrl);
     };
 
@@ -1486,7 +1551,7 @@
         pauseStartAt = 0;
       }
 
-      // 2. Controls auto-hide after 15s inactivity while playing
+      // 2. Controls auto-hide after 5s inactivity while playing
       const setBdAuto = document.getElementById('__yr_settings_backdrop');
       const isSettingsOpen = Boolean(setBdAuto && setBdAuto.style.display !== 'none');
       if (window.__yrAutoHideControls15s !== false && !video.paused && !sleepSheetOpen && !isSettingsOpen && !document.getElementById('__yr_info_menu')) {
@@ -1495,7 +1560,7 @@
         const vis =
           (overlay && overlay.classList.contains('fadein')) ||
           (topCtrl && getComputedStyle(topCtrl).visibility === 'visible' && getComputedStyle(topCtrl).opacity !== '0');
-        if (vis && Date.now() - lastControlsInteractionAt >= 15_000) {
+        if (vis && Date.now() - lastControlsInteractionAt >= 5_000) {
           lastControlsInteractionAt = Date.now();
           if (overlay) {
             overlay.classList.remove('fadein');
@@ -1800,9 +1865,24 @@
       const { video } = getPlayerElements();
       const now = Date.now();
       if (!id || !video || video.readyState < 1 || pendingVideoStateRestore?.video === video || !window.AndroidBridge?.saveVideoState || (!force && now - lastStateSavedAt < 5000)) return;
+      const meta = getVideoMetadata(id);
+      if (location.pathname === '/watch' && meta.playerVideoId && meta.playerVideoId !== id) return;
       lastStateSavedAt = now;
       try {
-        window.AndroidBridge.saveVideoState(id, JSON.stringify({ positionSec: Number(video.currentTime) || 0, rotationDeg, playbackRate: Number(video.playbackRate) || 1, durationSec: Number(video.duration) || 0, paused: Boolean(video.paused) }));
+        window.AndroidBridge.saveVideoState(
+          id,
+          JSON.stringify({
+            positionSec: Number(video.currentTime) || 0,
+            rotationDeg,
+            playbackRate: Number(video.playbackRate) || 1,
+            durationSec: Number(video.duration) || 0,
+            paused: Boolean(video.paused),
+            title: meta.title || '',
+            author: meta.author || '',
+            url: meta.url || `https://m.youtube.com/watch?v=${encodeURIComponent(id)}`,
+            thumbUrl: meta.thumbUrl || `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`,
+          })
+        );
       } catch (_) {}
     };
 

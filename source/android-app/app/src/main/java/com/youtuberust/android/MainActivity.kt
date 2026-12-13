@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "youtuberust_prefs"
         private const val KEY_APP_SETTINGS = "app_settings_json"
         private const val KEY_RESUME_BAR_VIDEO_ID = "resume_bar_video_id"
+        private const val KEY_RESUME_BAR_JSON = "resume_bar_json"
         private const val ACTION_PIP_PLAY = "com.youtuberust.android.PIP_PLAY"
         private const val ACTION_PIP_PAUSE = "com.youtuberust.android.PIP_PAUSE"
         private const val REQ_NOTIF_PERM = 2001
@@ -159,6 +160,7 @@ class MainActivity : AppCompatActivity() {
     private var currentVideoPosMs: Long = 0L
     @Volatile
     private var currentVideoDurMs: Long = 0L
+    private var wasInPipMode: Boolean = false
     private var pendingNavigateHomeAfterPipClose: Boolean = false
     private var playbackServiceStarted: Boolean = false
     private var lastServiceSyncElapsedMs: Long = 0L
@@ -1302,6 +1304,10 @@ class MainActivity : AppCompatActivity() {
         isActivityResumed = false
         if (!isInPictureInPictureMode) {
             recordResumeBarCandidateIfEligible()
+            if (wasInPipMode) {
+                pendingNavigateHomeAfterPipClose = true
+                wasInPipMode = false
+            }
         }
         syncKeepScreenOn()
         pushWebBackgroundState(true)
@@ -1316,27 +1322,58 @@ class MainActivity : AppCompatActivity() {
         return path.startsWith("/watch") || path.startsWith("/shorts/")
     }
 
+    private fun resolveVideoUrlForResume(vid: String, curWebUrl: String): String {
+        if (curWebUrl.contains(vid) && isYouTubeHostUrl(curWebUrl) && isWatchOrShortsUrl(curWebUrl)) {
+            return curWebUrl
+        }
+        return "https://m.youtube.com/watch?v=${Uri.encode(vid)}"
+    }
+
     private fun recordResumeBarCandidateIfEligible() {
         val vid = currentVideoId.trim()
-        if (vid.isEmpty() || !isWatchOrShortsUrl(currentPageUrl)) return
+        if (vid.isEmpty()) return
         val dur = currentVideoDurMs
         val pos = currentVideoPosMs
         val completed = dur > 0L && (pos.toDouble() / dur.toDouble()) >= 0.99
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (completed) {
-            if (prefs.getString(KEY_RESUME_BAR_VIDEO_ID, "") == vid) {
-                prefs.edit().remove(KEY_RESUME_BAR_VIDEO_ID).apply()
+            val prevJson = prefs.getString(KEY_RESUME_BAR_JSON, "") ?: ""
+            val prevId = runCatching {
+                if (prevJson.isNotEmpty()) JSONObject(prevJson).optString("videoId", "") else ""
+            }.getOrDefault("")
+            if (prevId == vid || prefs.getString(KEY_RESUME_BAR_VIDEO_ID, "") == vid) {
+                prefs.edit()
+                    .remove(KEY_RESUME_BAR_JSON)
+                    .remove(KEY_RESUME_BAR_VIDEO_ID)
+                    .commit()
             }
         } else {
-            prefs.edit().putString(KEY_RESUME_BAR_VIDEO_ID, vid).apply()
+            val curWebUrl = if (::webView.isInitialized) webView.url.orEmpty() else ""
+            val title = currentTitle.takeIf { it.isNotBlank() && it != "YoutubeRust" } ?: vid
+            val thumb = currentThumbUrl.takeIf { it.startsWith("https://") }
+                ?: "https://i.ytimg.com/vi/${Uri.encode(vid)}/hqdefault.jpg"
+            val payload = JSONObject().apply {
+                put("videoId", vid)
+                put("title", title)
+                put("author", currentAuthor)
+                put("thumbUrl", thumb)
+                put("url", resolveVideoUrlForResume(vid, curWebUrl))
+                put("positionSec", pos / 1000.0)
+                put("durationSec", dur / 1000.0)
+            }.toString()
+            prefs.edit()
+                .putString(KEY_RESUME_BAR_VIDEO_ID, vid)
+                .putString(KEY_RESUME_BAR_JSON, payload)
+                .commit()
         }
     }
 
     private fun clearResumeBarCandidate() {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             .edit()
+            .remove(KEY_RESUME_BAR_JSON)
             .remove(KEY_RESUME_BAR_VIDEO_ID)
-            .apply()
+            .commit()
     }
 
     override fun onUserInteraction() {
@@ -1371,9 +1408,13 @@ class MainActivity : AppCompatActivity() {
         }
         if (pendingNavigateHomeAfterPipClose && !effectivePip) {
             pendingNavigateHomeAfterPipClose = false
+            wasInPipMode = false
             if (::webView.isInitialized) {
                 webView.loadUrl(YOUTUBE_MOBILE_URL)
             }
+        } else if (wasInPipMode && !effectivePip) {
+            wasInPipMode = false
+            clearResumeBarCandidate()
         }
     }
 
@@ -1593,14 +1634,17 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!isInPictureInPictureMode) {
             pipEntryGraceUntilElapsedMs = 0L
-            if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+            if (isActivityResumed) {
+                pendingNavigateHomeAfterPipClose = false
+                wasInPipMode = false
+                clearResumeBarCandidate()
+            } else if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
                 recordResumeBarCandidateIfEligible()
                 pendingNavigateHomeAfterPipClose = true
-            } else {
-                pendingNavigateHomeAfterPipClose = false
-                clearResumeBarCandidate()
+                wasInPipMode = false
             }
         } else {
+            wasInPipMode = true
             pendingNavigateHomeAfterPipClose = false
         }
         lastAppliedWebPipMode = isInPictureInPictureMode
@@ -1839,6 +1883,13 @@ class MainActivity : AppCompatActivity() {
             if (!isTrustedYouTubeOrigin()) return ""
             return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getString(KEY_RESUME_BAR_VIDEO_ID, "") ?: ""
+        }
+
+        @JavascriptInterface
+        fun getPendingResumeVideoJson(): String {
+            if (!isTrustedYouTubeOrigin()) return ""
+            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getString(KEY_RESUME_BAR_JSON, "") ?: ""
         }
 
         @JavascriptInterface
@@ -2128,12 +2179,24 @@ class MainActivity : AppCompatActivity() {
             currentAuthor = author
             currentVideoId = videoId
             currentThumbUrl = thumbUrl
-            currentVideoPosMs = posMs.coerceAtLeast(0L)
-            currentVideoDurMs = durMs.coerceAtLeast(0L)
+            if (videoId.isBlank()) {
+                currentVideoPosMs = 0L
+                currentVideoDurMs = 0L
+            } else {
+                currentVideoPosMs = posMs.coerceAtLeast(0L)
+                currentVideoDurMs = durMs.coerceAtLeast(0L)
+            }
             if (videoId.isNotBlank() && durMs > 0L && (posMs.toDouble() / durMs.toDouble()) >= 0.99) {
                 val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                if (prefs.getString(KEY_RESUME_BAR_VIDEO_ID, "") == videoId) {
-                    prefs.edit().remove(KEY_RESUME_BAR_VIDEO_ID).apply()
+                val prevJson = prefs.getString(KEY_RESUME_BAR_JSON, "") ?: ""
+                val prevId = runCatching {
+                    if (prevJson.isNotEmpty()) JSONObject(prevJson).optString("videoId", "") else ""
+                }.getOrDefault("")
+                if (prevId == videoId || prefs.getString(KEY_RESUME_BAR_VIDEO_ID, "") == videoId) {
+                    prefs.edit()
+                        .remove(KEY_RESUME_BAR_JSON)
+                        .remove(KEY_RESUME_BAR_VIDEO_ID)
+                        .commit()
                 }
             }
             if (vw > 0) videoWidth = vw

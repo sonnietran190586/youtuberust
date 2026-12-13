@@ -3569,20 +3569,34 @@
         return;
       }
 
-      let pendingId = '';
+      let pendingObj = null;
       try {
-        if (window.AndroidBridge && typeof window.AndroidBridge.getPendingResumeVideoId === 'function') {
-          pendingId = String(window.AndroidBridge.getPendingResumeVideoId() || '').trim();
+        if (window.AndroidBridge && typeof window.AndroidBridge.getPendingResumeVideoJson === 'function') {
+          const raw = window.AndroidBridge.getPendingResumeVideoJson();
+          if (raw) pendingObj = JSON.parse(raw);
+        }
+        if ((!pendingObj || !pendingObj.videoId) && window.AndroidBridge && typeof window.AndroidBridge.getPendingResumeVideoId === 'function') {
+          const fallbackId = String(window.AndroidBridge.getPendingResumeVideoId() || '').trim();
+          if (fallbackId) pendingObj = { videoId: fallbackId };
         }
       } catch (_) {}
-      if (!pendingId) {
+      if (!pendingObj || !pendingObj.videoId) {
         if (existing) existing.remove();
         return;
       }
 
       const historyList = readHistoryList();
-      const entry = historyList.find((item) => item && item.videoId === pendingId);
-      if (!entry) {
+      const historyEntry = historyList.find((item) => item && item.videoId === pendingObj.videoId) || null;
+      const entry = {
+        ...pendingObj,
+        ...(historyEntry || {}),
+        title: (historyEntry?.title && historyEntry.title !== historyEntry.videoId ? historyEntry.title : pendingObj.title) || pendingObj.videoId,
+        thumbUrl: historyEntry?.thumbUrl || pendingObj.thumbUrl || `https://i.ytimg.com/vi/${encodeURIComponent(pendingObj.videoId)}/hqdefault.jpg`,
+        url: historyEntry?.url || pendingObj.url || `https://m.youtube.com/watch?v=${encodeURIComponent(pendingObj.videoId)}`,
+        positionSec: Number(historyEntry?.positionSec ?? pendingObj.positionSec) || 0,
+        durationSec: Number(historyEntry?.durationSec ?? pendingObj.durationSec) || 0,
+      };
+      if (!entry.videoId) {
         if (existing) existing.remove();
         return;
       }

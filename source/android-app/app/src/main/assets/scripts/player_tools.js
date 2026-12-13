@@ -688,6 +688,7 @@
       const ew = sw ? contentH : contentW;
       const eh = sw ? contentW : contentH;
 
+      root.classList.remove('__yr-watch-loading');
       if (fsActive) {
         root.classList.remove('__yr-inline-portrait', '__yr-watch-ultrawide', '__yr-watch-landscape');
         root.classList.add('__yr-fs');
@@ -1385,6 +1386,7 @@
         pauseStartAt = 0;
         lastControlsInteractionAt = Date.now();
         document.documentElement.classList.remove('__yr-watch-ended');
+        applyVideoAndContainerRotation();
         syncLoadingOverlay();
         reportPlaybackState();
       };
@@ -1392,6 +1394,7 @@
       video.addEventListener('playing', onPlayLike);
       video.addEventListener('canplay', () => {
         isBuffering = false;
+        applyVideoAndContainerRotation();
         syncLoadingOverlay();
       });
       video.addEventListener('timeupdate', () => {

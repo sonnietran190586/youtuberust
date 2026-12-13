@@ -559,11 +559,21 @@
         #__yr_loading_overlay .yr-r-b1 { animation-delay: 0s; }
         #__yr_loading_overlay .yr-r-b2 { animation-delay: 0.22s; }
         #__yr_loading_overlay .yr-r-b3 { animation-delay: 0.44s; }
+        html.__yr-custom-loader-active #player-container-id .spinner,
+        html.__yr-custom-loader-active #player-container-id .ytp-spinner,
+        html.__yr-custom-loader-active #player-container-id .ytp-spinner-container,
+        html.__yr-custom-loader-active #player-container-id .ytp-spinner-rotator,
+        html.__yr-custom-loader-active #player-container-id ytm-spinner,
+        html.__yr-custom-loader-active #player-container-id [class*="spinner"],
+        html.__yr-custom-loader-active #player-control-overlay .spinner,
+        html.__yr-custom-loader-active #player-control-overlay [class*="spinner"],
         html.__yr-custom-loader-active #movie_player .spinner,
         html.__yr-custom-loader-active #movie_player .ytp-spinner,
-        html.__yr-custom-loader-active #movie_player .ytp-spinner-container {
+        html.__yr-custom-loader-active #movie_player .ytp-spinner-container,
+        html.__yr-custom-loader-active #movie_player [class*="spinner"] {
           opacity: 0 !important;
           visibility: hidden !important;
+          display: none !important;
         }
         html.__yr-pip-mode #__yr_loading_overlay {
           display: none !important;

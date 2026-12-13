@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
         private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
         private const val PREFS_NAME = "youtuberust_prefs"
         private const val KEY_APP_SETTINGS = "app_settings_json"
+        private const val KEY_RESUME_BAR_VIDEO_ID = "resume_bar_video_id"
         private const val ACTION_PIP_PLAY = "com.youtuberust.android.PIP_PLAY"
         private const val ACTION_PIP_PAUSE = "com.youtuberust.android.PIP_PAUSE"
         private const val REQ_NOTIF_PERM = 2001
@@ -154,6 +155,11 @@ class MainActivity : AppCompatActivity() {
     private var isWebOverlayOpen: Boolean = false
     @Volatile
     private var pendingStartupPage: String = ""
+    @Volatile
+    private var currentVideoPosMs: Long = 0L
+    @Volatile
+    private var currentVideoDurMs: Long = 0L
+    private var pendingNavigateHomeAfterPipClose: Boolean = false
     private var playbackServiceStarted: Boolean = false
     private var lastServiceSyncElapsedMs: Long = 0L
     private var lastPipRotDeg: Int = 0
@@ -1294,12 +1300,43 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         recordDiagnosticEvent("activity:stop", diagnosticLifecycleDetail())
         isActivityResumed = false
+        if (!isInPictureInPictureMode) {
+            recordResumeBarCandidateIfEligible()
+        }
         syncKeepScreenOn()
         pushWebBackgroundState(true)
         thermalLogger.onStateUpdated("activity_change")
         runCatching { CookieManager.getInstance().flush() }
         ioExecutor.execute { RustBridge.nativeFlushVideoState() }
         super.onStop()
+    }
+
+    private fun isWatchOrShortsUrl(url: String?): Boolean {
+        val path = runCatching { Uri.parse(url.orEmpty()).path.orEmpty() }.getOrDefault("")
+        return path.startsWith("/watch") || path.startsWith("/shorts/")
+    }
+
+    private fun recordResumeBarCandidateIfEligible() {
+        val vid = currentVideoId.trim()
+        if (vid.isEmpty() || !isWatchOrShortsUrl(currentPageUrl)) return
+        val dur = currentVideoDurMs
+        val pos = currentVideoPosMs
+        val completed = dur > 0L && (pos.toDouble() / dur.toDouble()) >= 0.99
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (completed) {
+            if (prefs.getString(KEY_RESUME_BAR_VIDEO_ID, "") == vid) {
+                prefs.edit().remove(KEY_RESUME_BAR_VIDEO_ID).apply()
+            }
+        } else {
+            prefs.edit().putString(KEY_RESUME_BAR_VIDEO_ID, vid).apply()
+        }
+    }
+
+    private fun clearResumeBarCandidate() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .remove(KEY_RESUME_BAR_VIDEO_ID)
+            .apply()
     }
 
     override fun onUserInteraction() {
@@ -1331,6 +1368,12 @@ class MainActivity : AppCompatActivity() {
         }, 180L)
         if (shouldResyncAfterPipExit) {
             schedulePipExitResync()
+        }
+        if (pendingNavigateHomeAfterPipClose && !effectivePip) {
+            pendingNavigateHomeAfterPipClose = false
+            if (::webView.isInitialized) {
+                webView.loadUrl(YOUTUBE_MOBILE_URL)
+            }
         }
     }
 
@@ -1550,6 +1593,15 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!isInPictureInPictureMode) {
             pipEntryGraceUntilElapsedMs = 0L
+            if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+                recordResumeBarCandidateIfEligible()
+                pendingNavigateHomeAfterPipClose = true
+            } else {
+                pendingNavigateHomeAfterPipClose = false
+                clearResumeBarCandidate()
+            }
+        } else {
+            pendingNavigateHomeAfterPipClose = false
         }
         lastAppliedWebPipMode = isInPictureInPictureMode
         resyncPlayerAfterPipExit = !isInPictureInPictureMode
@@ -1780,6 +1832,19 @@ class MainActivity : AppCompatActivity() {
             val page = pendingStartupPage
             pendingStartupPage = ""
             return page
+        }
+
+        @JavascriptInterface
+        fun getPendingResumeVideoId(): String {
+            if (!isTrustedYouTubeOrigin()) return ""
+            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getString(KEY_RESUME_BAR_VIDEO_ID, "") ?: ""
+        }
+
+        @JavascriptInterface
+        fun clearPendingResumeVideo() {
+            if (!isTrustedYouTubeOrigin()) return
+            clearResumeBarCandidate()
         }
 
         @JavascriptInterface
@@ -2063,6 +2128,14 @@ class MainActivity : AppCompatActivity() {
             currentAuthor = author
             currentVideoId = videoId
             currentThumbUrl = thumbUrl
+            currentVideoPosMs = posMs.coerceAtLeast(0L)
+            currentVideoDurMs = durMs.coerceAtLeast(0L)
+            if (videoId.isNotBlank() && durMs > 0L && (posMs.toDouble() / durMs.toDouble()) >= 0.99) {
+                val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                if (prefs.getString(KEY_RESUME_BAR_VIDEO_ID, "") == videoId) {
+                    prefs.edit().remove(KEY_RESUME_BAR_VIDEO_ID).apply()
+                }
+            }
             if (vw > 0) videoWidth = vw
             if (vh > 0) videoHeight = vh
             videoRotationDeg = rotDeg

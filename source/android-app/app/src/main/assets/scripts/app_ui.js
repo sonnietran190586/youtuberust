@@ -55,6 +55,7 @@
     let settingsPage = 'home';
     let currentBackTarget = null;
     let openedStandaloneSaved = false;
+    let infoMenuOpenedAt = 0;
     let alTab = 'general';
     let qualityTab = 'wifi';
     let lastNotiCheckStatus = '';
@@ -559,10 +560,95 @@
           background: #2C2C2C;
         }
         html.__yr-pip-mode #__yr_bottom_bar,
+        html.__yr-pip-mode #__yr_resume_bar,
         html.__yr-pip-mode #__yr_float_picker,
         html.__yr-pip-mode #__yr_settings_backdrop,
         html.__yr-pip-mode #__yr_picker_panel {
           display: none !important;
+        }
+        #__yr_resume_bar {
+          position: fixed;
+          left: 8px;
+          right: 8px;
+          bottom: 64px;
+          z-index: 2147483635;
+          height: 58px;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 6px 8px 6px 6px;
+          border-radius: 12px;
+          background: rgba(24, 24, 27, 0.96);
+          border: 1px solid #303036;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+          box-sizing: border-box;
+          font-family: Roboto, system-ui, -apple-system, sans-serif;
+          color: #F5F5F5;
+        }
+        .yr-resume-main {
+          flex: 1 1 auto;
+          min-width: 0;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          cursor: pointer;
+        }
+        .yr-resume-thumb-wrap {
+          position: relative;
+          width: 78px;
+          height: 44px;
+          border-radius: 8px;
+          overflow: hidden;
+          background: #0D0D0D;
+          flex-shrink: 0;
+        }
+        .yr-resume-thumb {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .yr-resume-prog-track {
+          position: absolute;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          height: 2px;
+          background: rgba(255, 255, 255, 0.25);
+        }
+        .yr-resume-prog-bar {
+          height: 100%;
+          background: #F25C22;
+        }
+        .yr-resume-title {
+          flex: 1 1 auto;
+          min-width: 0;
+          font-size: 13px;
+          font-weight: 600;
+          line-height: 1.3;
+          color: #F5F5F5;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          word-break: break-word;
+        }
+        .yr-resume-close {
+          width: 36px;
+          height: 36px;
+          flex-shrink: 0;
+          border: 0;
+          border-radius: 999px;
+          background: transparent;
+          color: #CCCCCC;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          padding: 0;
+        }
+        .yr-resume-close:active {
+          background: #2C2C2C;
         }
         .yr-bar-btn {
           white-space: nowrap;
@@ -1215,6 +1301,7 @@
 
     const openInfoMenu = (anchorBtn) => {
       if (document.getElementById('__yr_info_menu')) {
+        if (Date.now() - infoMenuOpenedAt < 350) return;
         closeInfoMenu();
         return;
       }
@@ -1346,6 +1433,7 @@
           }
         }
       );
+      row(tr('Lịch sử xem', 'Watch history'), () => openSettingsSheet('history'));
       toggleRow(
         tr('Tự động ẩn nền đen', 'Auto-crop black bars'),
         appSettings.autoCropBlackBars !== false,
@@ -1367,17 +1455,26 @@
       });
       row(tr('Thiết lập','Config'), () => openSettingsSheet('home'));
       (document.fullscreenElement || document.body).appendChild(menu);
+      infoMenuOpenedAt = Date.now();
       const mh = Math.ceil(menu.getBoundingClientRect().height || 260);
       const clampedTop = rect ? Math.min(Math.max(8, innerHeight - mh - 8), Math.round(rect.bottom + 6)) : 56;
       menu.style.top = `${Math.max(8, clampedTop)}px`;
       syncNativeOverlayFlag();
     };
 
-    // Capture at window level so YouTube's topbar delegation cannot open its side panel.
+    // Capture touch/pointer/click at window level so YouTube's topbar or player handlers cannot double-fire or close the menu.
+    const blockInfoBtnTouch = (event) => {
+      const target = event.target instanceof Element ? event.target.closest('#__yr_info_button, #__yr_fs_info_btn') : null;
+      if (target) event.stopPropagation();
+    };
+    window.addEventListener('touchstart', blockInfoBtnTouch, true);
+    window.addEventListener('pointerdown', blockInfoBtnTouch, true);
     window.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target.closest('#__yr_info_button, #__yr_fs_info_btn') : null;
       const menu = document.getElementById('__yr_info_menu');
-      if (menu && event.target instanceof Node && !menu.contains(event.target) && !target) closeInfoMenu();
+      if (menu && event.target instanceof Node && !menu.contains(event.target) && !target) {
+        if (Date.now() - infoMenuOpenedAt >= 350) closeInfoMenu();
+      }
       if (!target) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1385,6 +1482,7 @@
     }, true);
 
     const syncFullscreenInfoButton = () => {
+      if (document.getElementById('__yr_info_menu')) return;
       const btnId = '__yr_fs_info_btn';
       const fsEl = document.fullscreenElement;
       const isPip = document.documentElement.classList.contains('__yr-pip-mode');
@@ -1449,6 +1547,7 @@
     };
 
     const syncTopbarInfoButton = () => {
+      if (document.getElementById('__yr_info_menu')) return;
       ensureUiStyles();
       const topbar = document.querySelector('ytm-mobile-topbar-renderer, #masthead');
       if (!topbar || !document.body) return;
@@ -1526,7 +1625,7 @@
       if (!(el instanceof Element)) return true;
       return Boolean(
         el.closest(
-          '#__yr_bottom_bar, #__yr_float_picker, #__yr_settings_backdrop, #__yr_picker_panel, #__yr_picker_highlight, #__yr_fs_bar, #__yr_player_actions, #__yr_fs_info_btn, #__yr_info_menu, #__yr_report_dialog'
+          '#__yr_bottom_bar, #__yr_resume_bar, #__yr_float_picker, #__yr_settings_backdrop, #__yr_picker_panel, #__yr_picker_highlight, #__yr_fs_bar, #__yr_player_actions, #__yr_fs_info_btn, #__yr_info_menu, #__yr_report_dialog'
         )
       );
     };
@@ -3455,12 +3554,130 @@
       syncBottomBar();
     };
 
+    const syncResumeBar = () => {
+      const barId = '__yr_resume_bar';
+      const existing = document.getElementById(barId);
+      const isHome = location.pathname === '/' || location.pathname === '';
+      const blocked =
+        !isHome ||
+        Boolean(document.fullscreenElement) ||
+        document.documentElement.classList.contains('__yr-pip-mode') ||
+        settingsOpen ||
+        Boolean(document.getElementById('__yr_report_dialog'));
+      if (blocked || !document.body) {
+        if (existing) existing.remove();
+        return;
+      }
+
+      let pendingId = '';
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.getPendingResumeVideoId === 'function') {
+          pendingId = String(window.AndroidBridge.getPendingResumeVideoId() || '').trim();
+        }
+      } catch (_) {}
+      if (!pendingId) {
+        if (existing) existing.remove();
+        return;
+      }
+
+      const historyList = readHistoryList();
+      const entry = historyList.find((item) => item && item.videoId === pendingId);
+      if (!entry) {
+        if (existing) existing.remove();
+        return;
+      }
+
+      const dur = Number(entry.durationSec) || 0;
+      const pos = Number(entry.positionSec) || 0;
+      if (dur > 0 && pos / dur >= 0.99) {
+        try { window.AndroidBridge?.clearPendingResumeVideo?.(); } catch (_) {}
+        if (existing) existing.remove();
+        return;
+      }
+
+      ensureUiStyles();
+      const pivotBar = document.querySelector('ytm-pivot-bar-renderer');
+      const pbRect = pivotBar ? pivotBar.getBoundingClientRect() : null;
+      const pbH = pbRect && pbRect.height > 20 ? Math.round(pbRect.height) : 58;
+
+      if (existing && existing.getAttribute('data-vid') === entry.videoId) {
+        existing.style.bottom = `${pbH + 6}px`;
+        const titleEl = existing.querySelector('.yr-resume-title');
+        if (titleEl) titleEl.textContent = entry.title || entry.videoId;
+        const barFill = existing.querySelector('.yr-resume-prog-bar');
+        if (barFill) {
+          const pct = dur > 0 ? Math.max(2, Math.min(100, Math.round((pos / dur) * 100))) : 0;
+          barFill.style.width = `${pct}%`;
+        }
+        return;
+      }
+
+      if (existing) existing.remove();
+      const bar = document.createElement('div');
+      bar.id = barId;
+      bar.setAttribute('data-vid', entry.videoId);
+      bar.style.bottom = `${pbH + 6}px`;
+
+      const main = document.createElement('div');
+      main.className = 'yr-resume-main';
+      main.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try { window.AndroidBridge?.clearPendingResumeVideo?.(); } catch (_) {}
+        bar.remove();
+        navigateToVideoUrl(entry.url, entry.videoId);
+      };
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'yr-resume-thumb-wrap';
+      const thumb = document.createElement('img');
+      thumb.className = 'yr-resume-thumb';
+      thumb.alt = '';
+      thumb.src = entry.thumbUrl || `https://i.ytimg.com/vi/${encodeURIComponent(entry.videoId)}/hqdefault.jpg`;
+      thumbWrap.appendChild(thumb);
+      if (dur > 0 && pos > 0) {
+        const track = document.createElement('div');
+        track.className = 'yr-resume-prog-track';
+        const fill = document.createElement('div');
+        fill.className = 'yr-resume-prog-bar';
+        fill.style.width = `${Math.max(2, Math.min(100, Math.round((pos / dur) * 100)))}%`;
+        track.appendChild(fill);
+        thumbWrap.appendChild(track);
+      }
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'yr-resume-title';
+      titleEl.textContent = entry.title || entry.videoId;
+
+      main.appendChild(thumbWrap);
+      main.appendChild(titleEl);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'yr-resume-close';
+      closeBtn.setAttribute('aria-label', tr('Đóng thanh tiếp tục xem', 'Dismiss resume bar'));
+      closeBtn.appendChild(
+        svgIcon('M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z', 18)
+      );
+      closeBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try { window.AndroidBridge?.clearPendingResumeVideo?.(); } catch (_) {}
+        bar.remove();
+      };
+
+      bar.appendChild(main);
+      bar.appendChild(closeBtn);
+      document.body.appendChild(bar);
+    };
+
     const initUi = () => {
       loadSettingsFromBridge();
       attachMediaDiagnostics();
       syncBottomBar();
       syncFloatPicker();
       syncTopbarInfoButton();
+      syncResumeBar();
       try {
         if (window.AndroidBridge && typeof window.AndroidBridge.consumePendingStartupPage === 'function') {
           const pending = window.AndroidBridge.consumePendingStartupPage();
@@ -3482,11 +3699,13 @@
       syncBottomBar();
       syncFloatPicker();
       syncTopbarInfoButton();
+      syncResumeBar();
     });
     window.addEventListener('popstate', () => {
       syncBottomBar();
       syncFloatPicker();
       syncTopbarInfoButton();
+      syncResumeBar();
     });
     const nativeOverlaySelector = [
       'bottom-sheet-container > *',
@@ -3567,6 +3786,7 @@
       syncFloatPicker();
       syncTopbarInfoButton();
       syncFullscreenInfoButton();
+      syncResumeBar();
       attachMediaDiagnostics();
     }, 1500);
   } catch (e) {

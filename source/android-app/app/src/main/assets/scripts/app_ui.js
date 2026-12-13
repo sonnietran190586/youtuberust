@@ -23,7 +23,7 @@
       ytNotificationsEnabled: false,
       alEnabled: true,
       alSaveMode: true,
-      newUiPlayer: false,
+      newUiPlayer: true,
       videoShadowSize: 28,
       videoShadowOpacity: 50,
       alBlur: 30,

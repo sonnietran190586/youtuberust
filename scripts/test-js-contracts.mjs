@@ -53,4 +53,19 @@ assert(
   'recordResumeBarCandidateIfEligible() must NOT gate on currentPageUrl (stale during YouTube SPA navigation)'
 );
 
-console.log('JS_CONTRACTS_OK (4 invariants verified)');
+// 5. ambilight.js + player_tools.js + app_ui.js: margin-aware spread clamp, FS layout sync, and newUiPlayer default ON
+assert(
+  ambilight.includes('window.__yrOnFullscreenLayoutUpdated') && ambilight.includes('availY * 0.92'),
+  'ambilight.js must expose __yrOnFullscreenLayoutUpdated and clamp spreadUvy/spreadUvx to available margin'
+);
+assert(
+  playerTools.includes('window.__yrOnFullscreenLayoutUpdated') &&
+    playerTools.includes('window.__yrNewUiPlayerEnabled !== false'),
+  'player_tools.js must notify __yrOnFullscreenLayoutUpdated and default newUi to !== false'
+);
+assert(
+  /newUiPlayer:\s*true/.test(appUi),
+  'app_ui.js must default newUiPlayer to true'
+);
+
+console.log('JS_CONTRACTS_OK (5 invariants verified)');

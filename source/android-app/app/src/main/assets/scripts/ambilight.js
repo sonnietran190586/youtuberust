@@ -928,8 +928,18 @@
       // Pass 5: Exact desktop ProjectorShadow curve + OLED debanding -> screen canvas
       const spreadPct = Math.max(5, numOr(cfg.alSpread, 35)) / 100;
       const aspect = alCanvas.height / Math.max(1, alCanvas.width);
-      const spreadUvy = Math.max(0.06, Math.min(0.85, spreadPct * 0.98));
-      const spreadUvx = Math.max(0.06, Math.min(0.85, spreadUvy * Math.max(0.45, Math.min(2.2, aspect))));
+      const rawSpreadUvy = Math.max(0.06, Math.min(0.85, spreadPct * 0.98));
+      const rawSpreadUvx = Math.max(0.06, Math.min(0.85, rawSpreadUvy * Math.max(0.45, Math.min(2.2, aspect))));
+      const availY = Math.max(videoRectNorm.y0, 1 - videoRectNorm.y1);
+      const availX = Math.max(videoRectNorm.x0, 1 - videoRectNorm.x1);
+      const spreadUvy =
+        spreadPct <= 1.0 && availY > 0.01
+          ? Math.min(rawSpreadUvy, Math.max(0.04, availY * 0.92))
+          : rawSpreadUvy;
+      const spreadUvx =
+        spreadPct <= 1.0 && availX > 0.01
+          ? Math.min(rawSpreadUvx, Math.max(0.04, availX * 0.92))
+          : rawSpreadUvx;
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, alCanvas.width, alCanvas.height);
@@ -1271,6 +1281,13 @@
       rafActive: alRafId !== null,
       lastRenderInfo,
     });
+
+    window.__yrOnFullscreenLayoutUpdated = () => {
+      if (document.fullscreenElement && cfg.alEnabled && !window.__yrBgOrPipActive) {
+        lastRectMeasureAt = 0;
+        scheduleAlFrame();
+      }
+    };
 
     if (document.fullscreenElement) scheduleAlFrame();
   } catch (e) {

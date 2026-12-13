@@ -847,7 +847,7 @@
       if (fsActive) {
         root.classList.remove('__yr-inline-portrait', '__yr-watch-ultrawide', '__yr-watch-landscape');
         root.classList.add('__yr-fs');
-        const newUi = Boolean(window.__yrNewUiPlayerEnabled);
+        const newUi = window.__yrNewUiPlayerEnabled !== false;
         root.classList.toggle('__yr-fs-new-ui', newUi);
         const fsEl = document.fullscreenElement || mp || root;
         const rect = fsEl.getBoundingClientRect();
@@ -886,6 +886,9 @@
             window.AndroidBridge.onFullscreenVideoTopPx(topPx);
           }
         } catch (_) {}
+        if (typeof window.__yrOnFullscreenLayoutUpdated === 'function') {
+          window.__yrOnFullscreenLayoutUpdated();
+        }
       } else if (isWatchPage()) {
         root.style.removeProperty('--yr-fl');
         root.style.removeProperty('--yr-ft');

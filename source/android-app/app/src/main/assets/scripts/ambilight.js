@@ -115,19 +115,25 @@
     const isWithinBlackDev = (c, ref) => {
       const hue = Math.abs(c[0] - ref[0]) + Math.abs(c[1] - ref[1]) + Math.abs(c[2] - ref[2]);
       const br = Math.abs(c[0] + c[1] + c[2] - (ref[0] + ref[1] + ref[2]));
-      return hue <= 16 && br <= 8 && hue + br <= 20;
+      return hue <= 22 && br <= 12 && hue + br <= 28;
     };
 
     // Desktop getAverageColor(): sample 4 outer border strips, iteratively trim furthest outliers
     const getStrictBorderColor = (data, axis) => {
-      const pts = [];
-      const edgeOffsets = [1, 2, BAR_DIM - 3, BAR_DIM - 2];
-      for (const d of edgeOffsets) {
+      const startPts = [];
+      const endPts = [];
+      for (const d of [1, 2]) {
         for (let u = 16; u <= BAR_DIM - 16; u += 8) {
-          pts.push(axis === 'h' ? getPixelAt(data, u, d) : getPixelAt(data, d, u));
+          startPts.push(axis === 'h' ? getPixelAt(data, u, d) : getPixelAt(data, d, u));
         }
       }
-      if (!pts.length) return [255, 255, 255];
+      for (const d of [BAR_DIM - 3, BAR_DIM - 2]) {
+        for (let u = 16; u <= BAR_DIM - 16; u += 8) {
+          endPts.push(axis === 'h' ? getPixelAt(data, u, d) : getPixelAt(data, d, u));
+        }
+      }
+      const pts = startPts.concat(endPts);
+      if (!pts.length) return { color: [255, 255, 255], minSideUniformity: 0 };
       let active = pts;
       const targetLen = Math.max(12, Math.floor(pts.length * 0.25));
       for (let iter = 0; iter < 4 && active.length > targetLen; iter++) {
@@ -152,7 +158,20 @@
         sg += p[1];
         sb += p[2];
       }
-      return [Math.round(sr / active.length), Math.round(sg / active.length), Math.round(sb / active.length)];
+      const color = [Math.round(sr / active.length), Math.round(sg / active.length), Math.round(sb / active.length)];
+      let startInliers = 0;
+      for (const p of startPts) {
+        if (isWithinBlackDev(p, color)) startInliers++;
+      }
+      let endInliers = 0;
+      for (const p of endPts) {
+        if (isWithinBlackDev(p, color)) endInliers++;
+      }
+      const minSideUniformity = Math.min(
+        startPts.length ? startInliers / startPts.length : 0,
+        endPts.length ? endInliers / endPts.length : 0
+      );
+      return { color, minSideUniformity };
     };
 
     // Desktop 2D step-edge getCertainty() straddling candidate boundary
@@ -183,17 +202,18 @@
       return easeInOutQuad(raw);
     };
 
-    // Strict desktop single-axis pure-black bar detector
+    // Neutral near-black / dark-grey letterbox/pillarbox bar detector
     const detectStrictAxisBar = (data, axis) => {
-      const border = getStrictBorderColor(data, axis);
+      const { color: border, minSideUniformity } = getStrictBorderColor(data, axis);
       const sum = border[0] + border[1] + border[2];
       const maxDiff = Math.max(
         Math.abs(border[0] - border[1]),
         Math.abs(border[1] - border[2]),
         Math.abs(border[2] - border[0])
       );
-      // Exact desktop strict pure-black gate (R+G+B <= 18, channel diff <= 4)
-      if (sum > 18 || maxDiff > 4) return 0;
+      // Allow neutral near-black (limited-range TV) and uniform dark-grey bars (<= ~55/ch)
+      if (sum > 165 || maxDiff > 14) return 0;
+      if (sum > 24 && minSideUniformity < 0.75) return 0;
 
       const maxD = Math.floor((BAR_DIM * BAR_MAX_PCT) / 100);
       const scanU = [42, 85, 128, 171, 214]; // 5 scanlines avoiding corners

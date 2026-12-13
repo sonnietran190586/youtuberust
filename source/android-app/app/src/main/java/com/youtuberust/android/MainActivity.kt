@@ -84,9 +84,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var fullscreenContainer: FullscreenGestureFrameLayout
+    private lateinit var startupSkeleton: StartupSkeletonOverlay
     private lateinit var errorOverlay: LinearLayout
     private lateinit var errorDetailText: TextView
     private lateinit var webView: BackgroundWebView
+    private var initialSkeletonDismissed: Boolean = false
+    private var headerCapturedThisSession: Boolean = false
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -414,6 +417,14 @@ class MainActivity : AppCompatActivity() {
             false
         }
         rootContainer.addView(webView)
+        startupSkeleton = StartupSkeletonOverlay(this)
+        rootContainer.addView(
+            startupSkeleton,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
         errorOverlay = buildErrorOverlay()
         rootContainer.addView(errorOverlay)
         rootContainer.addView(fullscreenContainer)
@@ -457,6 +468,13 @@ class MainActivity : AppCompatActivity() {
             if (lp.leftMargin != left || lp.topMargin != top || lp.rightMargin != right || lp.bottomMargin != bottom) {
                 lp.setMargins(left, top, right, bottom)
                 webView.layoutParams = lp
+            }
+            if (::startupSkeleton.isInitialized) {
+                val slp = startupSkeleton.layoutParams as FrameLayout.LayoutParams
+                if (slp.leftMargin != left || slp.topMargin != top || slp.rightMargin != right || slp.bottomMargin != bottom) {
+                    slp.setMargins(left, top, right, bottom)
+                    startupSkeleton.layoutParams = slp
+                }
             }
             val safeTopDp = if (top == 0 && lastStatusBarTopPx > 0) {
                 kotlin.math.round(lastStatusBarTopPx / resources.displayMetrics.density).toInt()
@@ -506,13 +524,16 @@ class MainActivity : AppCompatActivity() {
         })
 
         val incomingUrl = resolveIncomingYouTubeUrl(intent)
-        if (incomingUrl != null) {
+        val initialUrl = if (incomingUrl != null) {
             setIntent(Intent(Intent.ACTION_MAIN))
             pendingStartupPage = ""
-            webView.loadUrl(incomingUrl)
+            incomingUrl
         } else {
-            webView.loadUrl(resolveStartupUrl())
+            resolveStartupUrl()
         }
+        startupSkeleton.show(watchMode = isWatchOrShortsUrl(initialUrl))
+        mainHandler.postDelayed({ dismissStartupSkeleton() }, 6500L)
+        webView.loadUrl(initialUrl)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -778,6 +799,12 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 injectDeferredScripts(view, url)
+                if (!initialSkeletonDismissed) {
+                    mainHandler.postDelayed({ dismissStartupSkeleton() }, 450L)
+                }
+                if (isHomeUrl(url)) {
+                    scheduleHeaderCaptureIfEligible()
+                }
                 thermalLogger.onStateUpdated("activity_change")
             }
         }
@@ -1500,7 +1527,36 @@ class MainActivity : AppCompatActivity() {
         return container
     }
 
+    private fun isHomeUrl(url: String?): Boolean {
+        if (!isYouTubeHostUrl(url)) return false
+        val path = runCatching { Uri.parse(url.orEmpty()).path.orEmpty() }.getOrDefault("")
+        return path.isEmpty() || path == "/"
+    }
+
+    private fun dismissStartupSkeleton() {
+        if (initialSkeletonDismissed) return
+        initialSkeletonDismissed = true
+        if (::startupSkeleton.isInitialized) {
+            startupSkeleton.dismiss()
+        }
+    }
+
+    private fun scheduleHeaderCaptureIfEligible() {
+        if (headerCapturedThisSession) return
+        mainHandler.postDelayed({
+            if (headerCapturedThisSession || isFinishing || isDestroyed) return@postDelayed
+            if (!::webView.isInitialized || !::startupSkeleton.isInitialized) return@postDelayed
+            if (customView != null || isEffectivelyInPipMode() || isWebOverlayOpen) return@postDelayed
+            if (startupSkeleton.isShowing() || webView.scrollY > 2) return@postDelayed
+            val u = webView.url ?: currentPageUrl
+            if (!isHomeUrl(u)) return@postDelayed
+            headerCapturedThisSession = true
+            startupSkeleton.captureHeaderFromWebView(this, webView, ioExecutor)
+        }, 1400L)
+    }
+
     private fun showErrorOverlay(detail: String) {
+        dismissStartupSkeleton()
         if (!::errorOverlay.isInitialized) return
         val hint = detail.ifBlank { AppLang.t(this, "Kết nối mạng bị gián đoạn", "Network connection interrupted") }
         errorDetailText.text = AppLang.t(
@@ -1736,6 +1792,9 @@ class MainActivity : AppCompatActivity() {
         if (::thermalLogger.isInitialized) {
             thermalLogger.stop()
         }
+        if (::startupSkeleton.isInitialized) {
+            startupSkeleton.destroyOverlay()
+        }
         ioExecutor.shutdown()
         webView.destroy()
         super.onDestroy()
@@ -1876,6 +1935,18 @@ class MainActivity : AppCompatActivity() {
             val page = pendingStartupPage
             pendingStartupPage = ""
             return page
+        }
+
+        @JavascriptInterface
+        fun notifyInitialContentReady() {
+            if (!isTrustedYouTubeOrigin()) return
+            runOnUiThread {
+                dismissStartupSkeleton()
+                val u = if (::webView.isInitialized) (webView.url ?: currentPageUrl) else currentPageUrl
+                if (isHomeUrl(u)) {
+                    scheduleHeaderCaptureIfEligible()
+                }
+            }
         }
 
         @JavascriptInterface

@@ -3685,6 +3685,30 @@
       document.body.appendChild(bar);
     };
 
+    let initialReadySignaled = false;
+    const notifyStartupContentReadyWhenPainted = () => {
+      if (initialReadySignaled) return;
+      let tries = 0;
+      const check = () => {
+        if (initialReadySignaled) return;
+        const ready = Boolean(
+          document.querySelector(
+            'ytm-rich-item-renderer, ytm-video-with-context-renderer, #movie_player, ytm-shorts-page, #__yr_settings_backdrop[style*="flex"]'
+          )
+        );
+        if (ready || tries >= 20) {
+          initialReadySignaled = true;
+          try {
+            window.AndroidBridge?.notifyInitialContentReady?.();
+          } catch (_) {}
+          return;
+        }
+        tries++;
+        setTimeout(check, 150);
+      };
+      requestAnimationFrame(check);
+    };
+
     const initUi = () => {
       loadSettingsFromBridge();
       attachMediaDiagnostics();
@@ -3701,6 +3725,7 @@
           }
         }
       } catch (_) {}
+      notifyStartupContentReadyWhenPainted();
     };
 
     if (document.body) {
@@ -3714,6 +3739,9 @@
       syncFloatPicker();
       syncTopbarInfoButton();
       syncResumeBar();
+      if (location.pathname === '/' || location.pathname === '') {
+        try { window.AndroidBridge?.notifyInitialContentReady?.(); } catch (_) {}
+      }
     });
     window.addEventListener('popstate', () => {
       syncBottomBar();

@@ -18,6 +18,8 @@
     let lastControlsInteractionAt = Date.now();
     let sleepSheetOpen = false;
     let sleepEndOfVideo = false;
+    let isBuffering = false;
+    let lastLoaderThumbVid = '';
     window.__yrPausedBySleepTimer = Boolean(window.__yrPausedBySleepTimer);
 
     const isEn = () => window.__yrLang === 'en';
@@ -190,7 +192,7 @@
     };
 
     const LAYOUT_STYLE_ID = '__yr_layout_css';
-    const LAYOUT_CLASSES = ['__yr-inline-portrait', '__yr-watch-ultrawide', '__yr-watch-landscape', '__yr-fs', '__yr-fs-new-ui'];
+    const LAYOUT_CLASSES = ['__yr-inline-portrait', '__yr-watch-ultrawide', '__yr-watch-landscape', '__yr-watch-loading', '__yr-fs', '__yr-fs-new-ui'];
     const LAYOUT_VARS = ['--yr-l', '--yr-t', '--yr-w', '--yr-h', '--yr-rot', '--yr-box-h', '--yr-chips-top', '--yr-fl', '--yr-ft', '--yr-fw', '--yr-fh'];
 
     const ensureLayoutStyle = () => {
@@ -408,8 +410,184 @@
           margin: 0 !important;
           border-radius: 0 !important;
         }
+        html.__yr-watch-loading #player-container-id,
+        html.__yr-watch-loading #player,
+        html.__yr-watch-loading #movie_player,
+        html.__yr-watch-loading .player-placeholder {
+          width: 100% !important;
+          aspect-ratio: 16 / 9 !important;
+          height: auto !important;
+          min-height: 0 !important;
+          padding-bottom: 0 !important;
+        }
+        html.__yr-watch-loading #movie_player {
+          position: relative !important;
+          overflow: hidden !important;
+          background: #0D0D0D !important;
+        }
+        #__yr_loading_overlay {
+          position: absolute;
+          inset: 0;
+          z-index: 15;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          overflow: hidden;
+          pointer-events: none;
+          opacity: 0;
+          transition: opacity 180ms ease-out;
+          background: transparent;
+        }
+        #__yr_loading_overlay.yr-visible {
+          opacity: 1;
+        }
+        #__yr_loading_overlay.yr-load-initial {
+          background: #0D0D0D;
+        }
+        #__yr_loading_overlay.yr-load-buffering {
+          background: rgba(0, 0, 0, 0.36);
+        }
+        #__yr_loading_overlay .yr-load-thumb {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          transform: scale(1.08);
+          filter: blur(14px) brightness(0.58);
+          opacity: 0;
+          transition: opacity 160ms ease-out;
+        }
+        #__yr_loading_overlay.yr-load-initial .yr-load-thumb.yr-thumb-ready {
+          opacity: 1;
+        }
+        #__yr_loading_overlay .yr-load-r {
+          position: relative;
+          z-index: 2;
+          width: 64px;
+          height: 64px;
+          display: block;
+        }
+        @keyframes __yrBlockPulse {
+          0%, 62%, 100% {
+            opacity: 0.20;
+            transform: scale(0.94);
+          }
+          18%, 30% {
+            opacity: 1;
+            transform: scale(1.03);
+          }
+        }
+        #__yr_loading_overlay .yr-r-b1,
+        #__yr_loading_overlay .yr-r-b2,
+        #__yr_loading_overlay .yr-r-b3 {
+          transform-box: fill-box;
+          transform-origin: center;
+          opacity: 0.20;
+          animation: __yrBlockPulse 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+        #__yr_loading_overlay .yr-r-b1 { animation-delay: 0s; }
+        #__yr_loading_overlay .yr-r-b2 { animation-delay: 0.22s; }
+        #__yr_loading_overlay .yr-r-b3 { animation-delay: 0.44s; }
+        html.__yr-custom-loader-active #movie_player .spinner,
+        html.__yr-custom-loader-active #movie_player .ytp-spinner,
+        html.__yr-custom-loader-active #movie_player .ytp-spinner-container {
+          opacity: 0 !important;
+          visibility: hidden !important;
+        }
+        html.__yr-pip-mode #__yr_loading_overlay {
+          display: none !important;
+        }
       `;
       root.appendChild(s);
+    };
+
+    const LOADER_SVG_NS = 'http://www.w3.org/2000/svg';
+    const R_BLOCK_PATHS = [
+      ['yr-r-b1', 'M88.8 69.6 L171.2 117.2 L171.2 138.8 L157.2 146.9 L138.4 136.1 L152.5 128.0 L107.3 101.9 L107.3 110.0 L88.8 99.3 Z'],
+      ['yr-r-b2', 'M88.8 108.3 L107.3 119.0 L107.3 127.1 L171.2 164.0 L171.2 185.6 L88.8 138.0 Z'],
+      ['yr-r-b3', 'M88.8 147.0 L122.2 166.3 L88.8 185.6 Z'],
+    ];
+
+    const ensureLoadingOverlay = (host) => {
+      if (!host) return null;
+      let ov = document.getElementById('__yr_loading_overlay');
+      if (!ov) {
+        ov = document.createElement('div');
+        ov.id = '__yr_loading_overlay';
+        const img = document.createElement('img');
+        img.className = 'yr-load-thumb';
+        img.alt = '';
+        img.addEventListener('load', () => {
+          img.classList.add('yr-thumb-ready');
+        });
+        img.addEventListener('error', () => {
+          img.classList.remove('yr-thumb-ready');
+        });
+        ov.appendChild(img);
+
+        const svg = document.createElementNS(LOADER_SVG_NS, 'svg');
+        svg.setAttribute('class', 'yr-load-r');
+        svg.setAttribute('viewBox', '0 0 160 160');
+        const g = document.createElementNS(LOADER_SVG_NS, 'g');
+        g.setAttribute('transform', 'translate(-50,-47.6)');
+        for (const [cls, d] of R_BLOCK_PATHS) {
+          const p = document.createElementNS(LOADER_SVG_NS, 'path');
+          p.setAttribute('class', cls);
+          p.setAttribute('fill', '#FFFFFF');
+          p.setAttribute('d', d);
+          g.appendChild(p);
+        }
+        svg.appendChild(g);
+        ov.appendChild(svg);
+      }
+      if (ov.parentElement !== host) {
+        host.appendChild(ov);
+      }
+      return ov;
+    };
+
+    const syncLoadingOverlay = () => {
+      ensureLayoutStyle();
+      const root = document.documentElement;
+      if (!root) return;
+      const vid = getVideoId();
+      const { video, player, container } = getPlayerElements();
+      const host = document.getElementById('movie_player') || player || container;
+
+      if (isPipMode || !isWatchPage() || !vid || !host) {
+        root.classList.remove('__yr-custom-loader-active');
+        const existing = document.getElementById('__yr_loading_overlay');
+        if (existing) {
+          existing.classList.remove('yr-visible', 'yr-load-initial', 'yr-load-buffering');
+        }
+        return;
+      }
+
+      const ov = ensureLoadingOverlay(host);
+      if (!ov) return;
+      const thumbImg = ov.querySelector('.yr-load-thumb');
+      if (thumbImg && vid !== lastLoaderThumbVid) {
+        lastLoaderThumbVid = vid;
+        thumbImg.classList.remove('yr-thumb-ready');
+        thumbImg.src = `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
+      }
+
+      const initialLoading = !video || video.videoWidth === 0 || video.readyState < 2;
+      const buffering = !initialLoading && isBuffering && !video.paused && !video.ended && video.readyState < 3;
+
+      if (initialLoading) {
+        ov.classList.remove('yr-load-buffering');
+        ov.classList.add('yr-load-initial', 'yr-visible');
+        root.classList.add('__yr-custom-loader-active');
+      } else if (buffering) {
+        ov.classList.remove('yr-load-initial');
+        ov.classList.add('yr-load-buffering', 'yr-visible');
+        root.classList.add('__yr-custom-loader-active');
+      } else {
+        ov.classList.remove('yr-visible', 'yr-load-initial', 'yr-load-buffering');
+        root.classList.remove('__yr-custom-loader-active');
+      }
     };
 
     const clearLayoutClasses = (root) => {
@@ -461,6 +639,10 @@
       const mp = document.querySelector('#movie_player');
       if (!video) {
         clearLayoutClasses(root);
+        if (isWatchPage() && !fsActive) {
+          root.classList.add('__yr-watch-loading');
+        }
+        syncLoadingOverlay();
         syncLandscapeFullscreenBar();
         return;
       }
@@ -468,6 +650,7 @@
       if (isShortsPage() && !fsActive) {
         clearLayoutClasses(root);
         video.style.transform = rotationDeg ? `rotate(${rotationDeg}deg)` : '';
+        syncLoadingOverlay();
         syncLandscapeFullscreenBar();
         return;
       }
@@ -477,8 +660,17 @@
       const hasDims = vw > 0 && vh > 0;
       const sw = rotationDeg % 180 !== 0;
 
+      if (isWatchPage() && !fsActive && (!hasDims || video.readyState < 2)) {
+        clearLayoutClasses(root);
+        root.classList.add('__yr-watch-loading');
+        syncLoadingOverlay();
+        syncLandscapeFullscreenBar();
+        return;
+      }
+
       if (!hasDims && !sw) {
         clearLayoutClasses(root);
+        syncLoadingOverlay();
         syncLandscapeFullscreenBar();
         return;
       }
@@ -1187,25 +1379,50 @@
       if (!video || video.__yrPlayerToolsBound) return;
       video.__yrPlayerToolsBound = true;
       const onPlayLike = () => {
+        isBuffering = false;
         window.__yrUserWantsPlay = true;
         window.__yrPausedBySleepTimer = false;
         pauseStartAt = 0;
         lastControlsInteractionAt = Date.now();
         document.documentElement.classList.remove('__yr-watch-ended');
+        syncLoadingOverlay();
         reportPlaybackState();
       };
       video.addEventListener('play', onPlayLike);
       video.addEventListener('playing', onPlayLike);
+      video.addEventListener('canplay', () => {
+        isBuffering = false;
+        syncLoadingOverlay();
+      });
+      video.addEventListener('timeupdate', () => {
+        if (isBuffering && video.readyState >= 3) {
+          isBuffering = false;
+          syncLoadingOverlay();
+        }
+      });
+      video.addEventListener('loadstart', () => {
+        isBuffering = false;
+        applyVideoAndContainerRotation();
+        syncLoadingOverlay();
+      });
+      video.addEventListener('emptied', () => {
+        isBuffering = false;
+        applyVideoAndContainerRotation();
+        syncLoadingOverlay();
+      });
       video.addEventListener('pause', () => {
+        isBuffering = false;
         if (!isPipMode && !window.__yrBgOrPipActive) {
           window.__yrUserWantsPlay = false;
         }
         if (!pauseStartAt && !video.ended) {
           pauseStartAt = Date.now();
         }
+        syncLoadingOverlay();
         reportPlaybackState();
       });
       video.addEventListener('ended', () => {
+        isBuffering = false;
         window.__yrUserWantsPlay = false;
         pauseStartAt = 0;
         if (isWatchPage() && !document.fullscreenElement) {
@@ -1217,6 +1434,7 @@
             window.AndroidBridge.triggerSleepTimerStopAndLock();
           }
         }
+        syncLoadingOverlay();
         reportPlaybackState();
       });
       video.addEventListener('ratechange', () => {
@@ -1226,11 +1444,28 @@
       });
       video.addEventListener('loadedmetadata', () => {
         applyVideoAndContainerRotation();
+        syncLoadingOverlay();
         reportPlaybackState();
       });
-      video.addEventListener('loadeddata', applyVideoAndContainerRotation);
+      video.addEventListener('loadeddata', () => {
+        isBuffering = false;
+        applyVideoAndContainerRotation();
+        syncLoadingOverlay();
+      });
       video.addEventListener('resize', applyVideoAndContainerRotation);
-      video.addEventListener('waiting', handleQualityStall);
+      video.addEventListener('waiting', () => {
+        if (!video.paused && !video.ended && video.readyState < 3) {
+          isBuffering = true;
+          syncLoadingOverlay();
+        }
+        handleQualityStall();
+      });
+      video.addEventListener('stalled', () => {
+        if (!video.paused && !video.ended && video.readyState < 3) {
+          isBuffering = true;
+          syncLoadingOverlay();
+        }
+      });
     };
 
     const getSleepState = () => {
@@ -1941,6 +2176,8 @@
         lastStateRestoreVideoId = null;
         lastStateSavedAt = 0;
         pauseStartAt = 0;
+        isBuffering = false;
+        lastLoaderThumbVid = '';
         qualityAppliedVideoId = null;
         qualityManualOverrideVideoId = null;
         qualityStallTimes = [];
@@ -1969,6 +2206,7 @@
       applyDefaultVideoQuality(false);
       ensurePlayerActionButtons();
       applyVideoAndContainerRotation();
+      syncLoadingOverlay();
       syncFullscreenSleepButton();
       tickAutomationTimers();
       reportPlaybackState();

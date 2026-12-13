@@ -17,6 +17,7 @@ import android.content.pm.PackageManager
 import android.content.pm.verify.domain.DomainVerificationManager
 import android.content.pm.verify.domain.DomainVerificationUserState
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
@@ -124,6 +125,8 @@ class MainActivity : AppCompatActivity() {
     private var isLandscapeFullscreen: Boolean = false
     @Volatile
     private var fullscreenVideoTopPx: Int = -1
+    @Volatile
+    private var lastStatusBarTopPx: Int = 0
     private var suppressAutoPipOnce: Boolean = false
     @Volatile
     private var isActivityResumed: Boolean = false
@@ -420,6 +423,13 @@ class MainActivity : AppCompatActivity() {
         insetsController.isAppearanceLightNavigationBars = false
 
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val statusTop = insets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            ).top
+            if (statusTop > 0) {
+                lastStatusBarTopPx = statusTop
+            }
             val lp = webView.layoutParams as FrameLayout.LayoutParams
             var left = 0
             var top = 0
@@ -439,6 +449,17 @@ class MainActivity : AppCompatActivity() {
             if (lp.leftMargin != left || lp.topMargin != top || lp.rightMargin != right || lp.bottomMargin != bottom) {
                 lp.setMargins(left, top, right, bottom)
                 webView.layoutParams = lp
+            }
+            val safeTopDp = if (top == 0 && lastStatusBarTopPx > 0) {
+                kotlin.math.round(lastStatusBarTopPx / resources.displayMetrics.density).toInt()
+            } else {
+                0
+            }
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "document.documentElement.style.setProperty('--yr-fs-safe-top','${safeTopDp}px');",
+                    null
+                )
             }
             insets
         }
@@ -754,6 +775,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 if (view == null) return
                 if (customView != null) {
@@ -1681,6 +1706,13 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getSystemLanguage(): String = AppLang.systemLang()
+
+        @JavascriptInterface
+        fun getStatusBarTopDp(): Int {
+            val px = lastStatusBarTopPx
+            if (px <= 0) return 0
+            return kotlin.math.round(px / resources.displayMetrics.density).toInt().coerceAtLeast(0)
+        }
 
         @JavascriptInterface
         fun getAppSettingsJson(): String {

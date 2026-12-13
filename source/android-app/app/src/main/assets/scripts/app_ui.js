@@ -619,6 +619,11 @@
         #__yr_settings_sheet.yr-sheet-fullscreen .yr-sheet-handle {
           display: none;
         }
+        #__yr_settings_sheet.yr-sheet-fullscreen .yr-sheet-top {
+          padding-top: calc(var(--yr-fs-safe-top, env(safe-area-inset-top, 0px)) + 18px);
+          padding-bottom: 12px;
+          border-bottom: 1px solid #242424;
+        }
         .yr-vlist {
           display: flex;
           flex-direction: column;
@@ -1707,6 +1712,18 @@
     const buildSheetLayout = (sheet, titleText, backTarget, extraTopEl) => {
       currentBackTarget = backTarget || null;
       const isFullScreenPage = settingsPage === 'saved' || settingsPage === 'history';
+      if (isFullScreenPage) {
+        let safeTopDp = 0;
+        if (document.fullscreenElement && window.AndroidBridge && typeof window.AndroidBridge.getStatusBarTopDp === 'function') {
+          try {
+            const dp = Number(window.AndroidBridge.getStatusBarTopDp()) || 0;
+            safeTopDp = dp > 0 ? dp : 36;
+          } catch (_) {
+            safeTopDp = 36;
+          }
+        }
+        document.documentElement.style.setProperty('--yr-fs-safe-top', `${safeTopDp}px`);
+      }
       sheet.classList.toggle('yr-sheet-fullscreen', isFullScreenPage);
 
       const top = document.createElement('div');

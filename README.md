@@ -63,20 +63,6 @@ YoutubeRust pairs Android's lightweight WebView with a **native Rust engine (`so
 
 ---
 
-## Repository Structure
-
-```text
-YoutubeRust/
-├── source/
-│   ├── rust-core/       # Native Rust library: uBlock/EasyList engine, updater, local_store, JNI bridge
-│   ├── ferro-core/      # Native Rust library: High Quality player (libmpv), audio effects, downloads
-│   └── android-app/     # Kotlin Android app: WebView host, PiP, MediaSession service, gestures, UI scripts
-├── scripts/             # Build & verification scripts (verify.ps1)
-└── README.md
-```
-
----
-
 ## Build from Source
 
 ### Prerequisites

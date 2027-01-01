@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -2678,12 +2679,14 @@ private fun StillWatchingGlassDialog(
                     OutlinedButton(
                         onClick = onPause,
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = LocalPageStrings.current.pause,
                             color = Color.White,
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
                         )
                     }
                     Button(
@@ -2692,11 +2695,13 @@ private fun StillWatchingGlassDialog(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        modifier = Modifier.weight(1f)
+                        // As wide as its words, which half the row is too narrow for
+                        contentPadding = PaddingValues(horizontal = 16.dp)
                     ) {
                         Text(
                             text = LocalPageStrings.current.keepWatching,
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
                         )
                     }
                 }

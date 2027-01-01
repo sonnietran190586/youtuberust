@@ -505,7 +505,8 @@ fun FerroDLApp(
     }
     BackHandler(enabled = uiState.destination != AppDestination.HOME) { viewModel.navigateBack() }
     val libraryUi = remember { LibraryUiState() }
-    BackHandler(enabled = uiState.destination.isLibraryPage && libraryUi.isInside) { libraryUi.goOut() }
+    LaunchedEffect(uiState.destination) { if (!uiState.destination.isLibraryPage) libraryUi.isBarInside = true }
+    BackHandler(enabled = uiState.destination == AppDestination.SAVED && libraryUi.openList != null) { libraryUi.openList = null }
     BackHandler(enabled = isLandscapeFullscreen) { isLandscapeFullscreen = false }
 
     val openSettings = { viewModel.navigateTo(AppDestination.SETTINGS) }

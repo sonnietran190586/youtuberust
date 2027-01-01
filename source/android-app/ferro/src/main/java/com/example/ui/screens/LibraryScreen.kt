@@ -110,19 +110,12 @@ val AppDestination.isLibraryPage get() = this == AppDestination.HISTORY || this 
 /** Where the user is within the library's pages. The bar and the page both need it. */
 @Stable
 class LibraryUiState {
-    /** The bar shows the open page's own tabs in place of the three pages. */
-    var isBarInside by mutableStateOf(false)
+    /** The bar shows the open page's own tabs in place of the three pages, as it does for a page that was just opened. */
+    var isBarInside by mutableStateOf(true)
     /** Null for all sites. */
     var site by mutableStateOf<String?>(null)
     var onlyLists by mutableStateOf(false)
     var openList by mutableStateOf<String?>(null)
-
-    val isInside get() = isBarInside || openList != null
-
-    /** One step back: out of a list first, then from the page's tabs to the three pages. */
-    fun goOut() {
-        if (openList != null) openList = null else isBarInside = false
-    }
 }
 
 @Composable
@@ -164,7 +157,7 @@ fun LibraryBar(page: AppDestination, ui: LibraryUiState, viewModel: FerroViewMod
                 val open = { to: AppDestination ->
                     viewModel.navigateTo(to)
                     ui.openList = null
-                    ui.isBarInside = to != AppDestination.LIBRARY
+                    ui.isBarInside = true
                 }
                 PageSlot(AppText.t("Lịch sử", "History"), Icons.Filled.History, page == AppDestination.HISTORY, "library_history") { open(AppDestination.HISTORY) }
                 PageSlot(AppText.t("Đã lưu", "Saved"), Icons.Filled.Bookmark, page == AppDestination.SAVED, "library_saved") { open(AppDestination.SAVED) }

@@ -117,7 +117,7 @@ class LibraryScreenUiTest {
     private fun tap(tag: String) { waitFor(tag); composeRule.onNodeWithTag(tag).performClick() }
     @Test
     fun `The history shows only the sites it holds, and filters by them`() {
-        tap("library_history")
+        // Opened from the menu, the bar is at the sites already
         waitFor("library_site_Facebook")
         assertTrue(has("library_site_YouTube"))
         assertFalse(has("library_site_Instagram"))
@@ -182,6 +182,7 @@ class LibraryScreenUiTest {
 
     @Test
     fun `In a list a video is taken out of it and stays saved`() {
+        tap("child_bar_back")
         tap("library_saved")
         waitFor("library_folder_Chụp ảnh")
         tap("library_lists")
@@ -196,9 +197,14 @@ class LibraryScreenUiTest {
 
     @Test
     fun `The downloads share the bar`() {
+        tap("child_bar_back")
         tap("library_downloaded")
         waitFor("downloads_list")
         composeRule.onNodeWithTag("library_bar").assertIsDisplayed()
+        // It has no tabs of its own, and Back leaves at once
+        assertTrue(has("library_history"))
+        controller.get().onBackPressedDispatcher.onBackPressed()
+        waitUntil { controller.get().isFinishing }
     }
 
     @Test

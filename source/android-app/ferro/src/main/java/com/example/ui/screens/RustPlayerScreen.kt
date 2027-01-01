@@ -1,10 +1,9 @@
 package com.example.ui.screens
 
+import com.example.ui.components.VideoInfoSheet
 import com.example.ui.components.FerroSheet
 import com.example.ui.components.RMenuButton
 import com.example.ui.components.RLogoLoader
-import com.example.ui.theme.FerroGlassTextField
-import androidx.compose.foundation.layout.imePadding
 import com.example.core.VideoAspectMode
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.example.ui.components.ferroGlass
@@ -59,6 +58,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -70,7 +70,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -722,78 +724,15 @@ fun RustPlayerScreen(
         }
 
     if (showEditMetadataSheet) {
-        var titleDraft by remember(player.mediaKey, player.title) { mutableStateOf(player.title) }
-        var authorDraft by remember(player.mediaKey, player.author) { mutableStateOf(player.author) }
-        var thumbDraft by remember(player.mediaKey, player.thumbnailUrl) { mutableStateOf(player.thumbnailUrl) }
-        var descDraft by remember(player.mediaKey, player.description) { mutableStateOf(player.description) }
-        FerroSheet(
-            name = "video info",
-            onDismiss = { showEditMetadataSheet = false },
-            containerColor = themed(Color(0xFF3D2C20), Color(0xFF1A1A1A))
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .sheetScroll()
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = FerroSpace.ScreenHorizontal)
-                    .padding(bottom = FerroSpace.Xl),
-                verticalArrangement = Arrangement.spacedBy(FerroSpace.Lg)
-            ) {
-                Text(
-                    text = LocalPageStrings.current.editVideoInfo,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White
-                )
-                FerroGlassTextField(
-                    value = titleDraft,
-                    onValueChange = { titleDraft = it },
-                    label = { Text(LocalPageStrings.current.titleField) },
-                    wraps = true,
-                    shape = FerroRadius.MdShape,
-                    modifier = Modifier.fillMaxWidth().testTag("player_meta_title_input")
-                )
-                FerroGlassTextField(
-                    value = authorDraft,
-                    onValueChange = { authorDraft = it },
-                    label = { Text(LocalPageStrings.current.authorField) },
-                    wraps = true,
-                    shape = FerroRadius.MdShape,
-                    modifier = Modifier.fillMaxWidth().testTag("player_meta_author_input")
-                )
-                FerroGlassTextField(
-                    value = thumbDraft,
-                    onValueChange = { thumbDraft = it },
-                    label = { Text(LocalPageStrings.current.coverUrlField) },
-                    wraps = true,
-                    shape = FerroRadius.MdShape,
-                    modifier = Modifier.fillMaxWidth().testTag("player_meta_thumb_input")
-                )
-                FerroGlassTextField(
-                    value = descDraft,
-                    onValueChange = { descDraft = it },
-                    label = { Text(LocalPageStrings.current.description) },
-                    singleLine = false,
-                    maxLines = 3,
-                    shape = FerroRadius.MdShape,
-                    modifier = Modifier.fillMaxWidth().testTag("player_meta_description_input")
-                )
-                Button(
-                    onClick = {
-                        showEditMetadataSheet = false
-                        onUpdateMetadata(titleDraft, authorDraft, thumbDraft, descDraft)
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("player_meta_save_button")
-                ) {
-                    Text(LocalPageStrings.current.saveChanges, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
+        VideoInfoSheet(
+            player.mediaKey, player.title, player.author, player.thumbnailUrl, player.description,
+            onDismiss = { showEditMetadataSheet = false }, onSave = onUpdateMetadata
+        )
     }
 }
+
+/** A longer description scrolls in its place. */
+private const val DESCRIPTION_LINES = 4
 
 /** Said over the empty stage; there is no page below that could say it. */
 @Composable
@@ -1698,7 +1637,7 @@ private fun PlayerVideoOrWaveformStage(
                                         onEditMetadata()
                                     }
                                     .testTag("fs_edit_metadata"),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(FerroSpace.Sm)
                             ) {
                                 if (player.title.isNotBlank()) {
                                     Text(
@@ -1709,10 +1648,20 @@ private fun PlayerVideoOrWaveformStage(
                                     )
                                 }
                                 if (player.description.isNotBlank()) {
+                                    val descriptionStyle = MaterialTheme.typography.bodySmall
+                                    val descriptionScroll = remember(player.mediaKey) { ScrollState(0) }
+                                    // The controls must not fade away under the finger that reads
+                                    LaunchedEffect(descriptionScroll.isScrollInProgress) {
+                                        if (descriptionScroll.isScrollInProgress || descriptionScroll.value > 0) onControlInteracted()
+                                    }
                                     Text(
                                         text = player.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.82f)
+                                        style = descriptionStyle,
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        modifier = Modifier
+                                            .heightIn(max = with(density) { (descriptionStyle.lineHeight * DESCRIPTION_LINES).toDp() })
+                                            .verticalScroll(descriptionScroll)
+                                            .testTag("fs_description")
                                     )
                                 }
                             }

@@ -349,14 +349,10 @@ class QuickAddShareFullscreenUiTest {
     }
 
     @Test
-    fun `Back on the web page the small window closes and the downloads page stays`() {
+    fun `Back on the web page the small window closes`() {
         val controller = Robolectric.buildActivity(HqActivity::class.java).setup()
         try {
             val activity = controller.get()
-            ViewModelProvider(activity)[FerroViewModel::class.java].navigateTo(AppDestination.LIBRARY)
-            HqHost.webPageInFront()
-            assertFalse(activity.isFinishing)
-
             activity.onPictureInPictureModeChanged(true, activity.resources.configuration)
             HqHost.webPageInFront()
             assertTrue(activity.isFinishing)
@@ -384,6 +380,8 @@ class QuickAddShareFullscreenUiTest {
         val chosen = mutableListOf<String?>()
         val before = HqHost.app
         HqHost.app = object : HqHost.App {
+            override val library get() = error("not used here")
+            override fun pauseWebVideo() = Unit
             override fun youTubeCookies() = emptyMap<String, String>()
             override fun onWatched(item: com.example.core.WatchedItem) = Unit
             override fun onSaved(item: com.example.core.WatchedItem, saved: Boolean, list: String?) { chosen += list }

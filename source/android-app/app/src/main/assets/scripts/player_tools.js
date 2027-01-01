@@ -2308,7 +2308,8 @@
         author: meta.author || '',
         description,
         thumbUrl: meta.thumbUrl || `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`,
-        positionSec: Number(video?.currentTime) || 0,
+        // Just opened, the page may not have jumped to where it was left yet
+        positionSec: (pendingVideoStateRestore?.videoId === id && pendingVideoStateRestore.positionSec) || Number(video?.currentTime) || 0,
         durationSec: Number.isFinite(video?.duration) ? video.duration : 0,
         playbackRate: Number(video?.playbackRate) || 1,
         rotationDeg,

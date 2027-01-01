@@ -11,6 +11,7 @@ import com.example.core.ProblemLog
 import com.example.core.StreamLog
 import com.example.core.SiteCookies
 import com.example.core.WatchedItem
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -27,10 +28,18 @@ class YoutubeRustApp : Application() {
         StreamLog.init(this)
         ProblemLog.init(this)
         HqHost.app = object : HqHost.App {
+            override val library = AppLibrary(savedLists, EditedInfo(this@YoutubeRustApp)) { startStore() }
+
+            override fun pauseWebVideo() = MainActivity.pauseForHqPlayer()
+
             override fun youTubeCookies(): Map<String, String> =
                 runCatching { SiteCookies.parse(CookieManager.getInstance().getCookie("https://www.youtube.com/")) }.getOrDefault(emptyMap())
 
-            override fun onWatched(item: WatchedItem) = store { RustBridge.nativeSaveVideoState(itemId(item.url), item.toJson()) }
+            override fun onWatched(item: WatchedItem) = store {
+                RustBridge.nativeSaveVideoState(itemId(item.url), item.toJson())
+                // Swiped away, the app gets no last word: what is only in memory would be lost
+                RustBridge.nativeFlushVideoState()
+            }
 
             override fun onSaved(item: WatchedItem, saved: Boolean, list: String?) = store {
                 val id = itemId(item.url)
@@ -87,6 +96,7 @@ class YoutubeRustApp : Application() {
             runCatching {
                 startStore()
                 write()
+                HqHost.libraryChanges.update { it + 1 }
             }
         }
     }

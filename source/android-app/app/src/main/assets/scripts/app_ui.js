@@ -53,10 +53,8 @@
     let appSettings = { ...DEFAULT_SETTINGS };
     let settingsOpen = false;
     let settingsPage = 'home';
-    let openSavedList = '';
     let listPick = null; // { videoId, back } of the video whose list is being chosen
     let currentBackTarget = null;
-    let openedStandaloneSaved = false;
     let infoMenuOpenedAt = 0;
     let alTab = 'general';
     let qualityTab = 'wifi';
@@ -697,173 +695,6 @@
           padding: 0;
           box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.65);
         }
-        #__yr_settings_sheet.yr-sheet-fullscreen {
-          max-width: 100%;
-          height: 100vh;
-          max-height: 100vh;
-          border-radius: 0;
-          border-top: 0;
-        }
-        #__yr_settings_sheet.yr-sheet-fullscreen .yr-sheet-handle {
-          display: none;
-        }
-        #__yr_settings_sheet.yr-sheet-fullscreen .yr-sheet-top {
-          padding-top: calc(var(--yr-fs-safe-top, env(safe-area-inset-top, 0px)) + 18px);
-          padding-bottom: 12px;
-          border-bottom: 1px solid #242424;
-        }
-        .yr-vlist {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-          padding: 8px 0 16px;
-        }
-        .yr-vitem {
-          display: flex;
-          align-items: flex-start;
-          gap: 12px;
-          padding: 10px;
-          border-radius: 12px;
-          background: #1B1B1B;
-          border: 1px solid #292929;
-          cursor: pointer;
-        }
-        .yr-vitem:active {
-          background: #242424;
-        }
-        .yr-vthumb-wrap {
-          position: relative;
-          width: 120px;
-          height: 68px;
-          border-radius: 8px;
-          overflow: hidden;
-          background: #0D0D0D;
-          flex-shrink: 0;
-        }
-        .yr-vthumb {
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-          display: block;
-        }
-        .yr-vprog-track {
-          position: absolute;
-          left: 0;
-          right: 0;
-          bottom: 0;
-          height: 3px;
-          background: rgba(255, 255, 255, 0.25);
-        }
-        .yr-vprog-bar {
-          height: 100%;
-          background: #FF3B30;
-        }
-        .yr-vmeta {
-          flex: 1 1 auto;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-        }
-        .yr-vtitle {
-          font-size: 14px;
-          font-weight: 600;
-          line-height: 1.3;
-          color: #FFFFFF;
-          display: -webkit-box;
-          -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical;
-          overflow: hidden;
-          word-break: break-word;
-        }
-        .yr-vsub {
-          font-size: 12px;
-          color: #A8A8A8;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .yr-vchips {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 5px;
-          margin-top: 2px;
-        }
-        .yr-vchip {
-          font-size: 11px;
-          color: #D6D6D6;
-          background: #262626;
-          border: 1px solid #353535;
-          border-radius: 6px;
-          padding: 2px 6px;
-        }
-        .yr-vdel {
-          width: 34px;
-          height: 34px;
-          border-radius: 999px;
-          border: 0;
-          background: transparent;
-          color: #9E9E9E;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-          cursor: pointer;
-        }
-        .yr-vdel:active {
-          background: #2C2C2C;
-          color: #FFFFFF;
-        }
-        .yr-folders {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 10px;
-          padding: 8px 0 6px;
-        }
-        .yr-folder {
-          min-width: 0;
-          padding: 12px;
-          border: 0;
-          border-radius: 20px;
-          background: rgba(255, 255, 255, 0.05);
-          color: #FFFFFF;
-          text-align: left;
-          font-family: inherit;
-          cursor: pointer;
-        }
-        .yr-folder:active { background: rgba(255, 255, 255, 0.10); }
-        .yr-fan {
-          position: relative;
-          height: 120px;
-          margin-bottom: 4px;
-        }
-        .yr-fan-card {
-          position: absolute;
-          left: calc(50% - 35px);
-          top: 14px;
-          width: 70px;
-          height: 91px;
-          box-sizing: border-box;
-          border: 1px solid rgba(255, 255, 255, 0.22);
-          border-radius: 10px;
-          overflow: hidden;
-          background: #242424;
-          color: #A8A8A8;
-          box-shadow: 0 4px 8px rgba(0, 0, 0, 0.45);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .yr-fan-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
-        .yr-folder-name {
-          font-size: 14px;
-          font-weight: 600;
-          line-height: 1.4;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .yr-folder-count { font-size: 12px; color: #A8A8A8; }
         .yr-list-head { padding: 14px 2px 4px; font-size: 13px; font-weight: 600; color: #A8A8A8; }
         .yr-list-chip {
           border: 1px solid #353535;
@@ -888,13 +719,6 @@
           color: #FFFFFF;
           font: 400 15px/1 Roboto, system-ui, sans-serif;
           outline: none;
-        }
-        .yr-empty-state {
-          padding: 40px 18px;
-          text-align: center;
-          color: #A0A0A0;
-          font-size: 14px;
-          line-height: 1.5;
         }
         #__yr_mini_toast {
           position: fixed;
@@ -1559,7 +1383,7 @@
         const meta = window.__yrGetHqVideo?.();
         window.AndroidBridge?.openDownloads?.(meta ? JSON.stringify(meta) : '');
       });
-      row(tr('Lịch sử xem', 'Watch history'), () => openSettingsSheet('history'));
+      row(tr('Lịch sử xem', 'Watch history'), () => window.AndroidBridge?.openLibrary?.('history'));
       toggleRow(
         tr('Tự động ẩn nền đen', 'Auto-crop black bars'),
         appSettings.autoCropBlackBars !== false,
@@ -1973,20 +1797,6 @@
 
     const buildSheetLayout = (sheet, titleText, backTarget, extraTopEl) => {
       currentBackTarget = backTarget || null;
-      const isFullScreenPage = ['saved', 'saved_list', 'history'].includes(settingsPage);
-      if (isFullScreenPage) {
-        let safeTopDp = 0;
-        if (document.fullscreenElement && window.AndroidBridge && typeof window.AndroidBridge.getStatusBarTopDp === 'function') {
-          try {
-            const dp = Number(window.AndroidBridge.getStatusBarTopDp()) || 0;
-            safeTopDp = dp > 0 ? dp : 36;
-          } catch (_) {
-            safeTopDp = 36;
-          }
-        }
-        document.documentElement.style.setProperty('--yr-fs-safe-top', `${safeTopDp}px`);
-      }
-      sheet.classList.toggle('yr-sheet-fullscreen', isFullScreenPage);
 
       const top = document.createElement('div');
       top.className = 'yr-sheet-top';
@@ -2248,130 +2058,6 @@
       return [];
     };
 
-    const formatTimeSec = (sec) => {
-      const total = Math.max(0, Math.floor(Number(sec) || 0));
-      const h = Math.floor(total / 3600);
-      const m = Math.floor((total % 3600) / 60);
-      const s = total % 60;
-      const pad = (n) => (n < 10 ? `0${n}` : String(n));
-      return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-    };
-
-    const formatEpochSec = (epochSec) => {
-      const sec = Number(epochSec) || 0;
-      if (sec <= 0) return '';
-      try {
-        const d = new Date(sec * 1000);
-        const pad = (n) => (n < 10 ? `0${n}` : String(n));
-        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      } catch (_) {
-        return '';
-      }
-    };
-
-    // Videos of other sites have no page here: HQ Player opens them, where they were left
-    const openListedVideo = (item) => {
-      const vid = String(item.videoId || '');
-      if (!item.site) {
-        navigateToVideoUrl(item.url, vid);
-        return;
-      }
-      closeSettingsSheet();
-      window.__yrGoToHqPlayer?.();
-      window.AndroidBridge?.openHqPlayer?.(JSON.stringify(item));
-    };
-
-    const setListThumb = (img, item, vid) => {
-      if (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('https://')) img.src = item.thumbUrl;
-      else if (!item.site) img.src = `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
-      if (item.site) img.onerror = () => { img.style.visibility = 'hidden'; };
-    };
-
-    const FOLDER_PATH = 'M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z';
-    const PLUS_PATH = 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z';
-
-    const buildSavedCard = (item, sheet) => {
-      const vid = String(item.videoId || '');
-      const card = document.createElement('div');
-      card.className = 'yr-vitem';
-      card.onclick = () => openListedVideo(item);
-
-      const thumbWrap = document.createElement('div');
-      thumbWrap.className = 'yr-vthumb-wrap';
-      const img = document.createElement('img');
-      img.className = 'yr-vthumb';
-      img.loading = 'lazy';
-      setListThumb(img, item, vid);
-      thumbWrap.appendChild(img);
-
-      const meta = document.createElement('div');
-      meta.className = 'yr-vmeta';
-      const titleEl = document.createElement('div');
-      titleEl.className = 'yr-vtitle';
-      titleEl.textContent = item.title || vid;
-      meta.appendChild(titleEl);
-
-      const subParts = [];
-      if (item.site) subParts.push(item.site);
-      if (item.author) subParts.push(item.author);
-      const savedStr = formatEpochSec(item.savedAt);
-      if (savedStr) subParts.push(savedStr);
-      if (subParts.length > 0) {
-        const subEl = document.createElement('div');
-        subEl.className = 'yr-vsub';
-        subEl.textContent = subParts.join(' · ');
-        meta.appendChild(subEl);
-      }
-
-      if (Number(item.durationSec) > 0) {
-        const chips = document.createElement('div');
-        chips.className = 'yr-vchips';
-        const durChip = document.createElement('span');
-        durChip.className = 'yr-vchip';
-        durChip.textContent = formatTimeSec(item.durationSec);
-        chips.appendChild(durChip);
-        meta.appendChild(chips);
-      }
-
-      const listBtn = document.createElement('button');
-      listBtn.type = 'button';
-      listBtn.className = 'yr-vdel';
-      listBtn.setAttribute('aria-label', tr('Chọn danh sách', 'Choose list'));
-      listBtn.appendChild(svgIcon(FOLDER_PATH, 18));
-      listBtn.onclick = (e) => {
-        e.stopPropagation();
-        listPick = { videoId: vid, back: settingsPage };
-        settingsPage = 'pick_list';
-        renderSettingsContent(sheet);
-      };
-
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'yr-vdel';
-      delBtn.setAttribute('aria-label', tr('Bỏ lưu video', 'Remove saved video'));
-      delBtn.appendChild(
-        svgIcon('M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', 18)
-      );
-      delBtn.onclick = (e) => {
-        e.stopPropagation();
-        try {
-          window.AndroidBridge?.removeVideoBookmark?.(vid);
-        } catch (_) {}
-        renderSettingsContent(sheet);
-      };
-
-      card.appendChild(thumbWrap);
-      card.appendChild(meta);
-      const buttons = document.createElement('div');
-      buttons.style.cssText = 'flex-shrink:0;';
-      for (const button of [listBtn, delBtn]) {
-        button.style.display = 'flex';
-        buttons.appendChild(button);
-      }
-      card.appendChild(buttons);
-      return card;
-    };
-
     // A field for a list's name; YouTube's own keyboard shortcuts must not see the typing
     const buildListNameField = (value, buttonText, onDone) => {
       const wrap = document.createElement('div');
@@ -2398,45 +2084,6 @@
       wrap.appendChild(input);
       wrap.appendChild(ok);
       return wrap;
-    };
-
-    // The newest three videos spread like a hand of cards, the newest in front in the middle
-    const buildFolderCard = (name, countText, videos, iconPath, onClick) => {
-      const folder = document.createElement('button');
-      folder.type = 'button';
-      folder.className = 'yr-folder';
-      folder.onclick = onClick;
-      const fan = document.createElement('div');
-      fan.className = 'yr-fan';
-      const cards =
-        videos.length === 0 ? [[null, 0]]
-        : videos.length === 1 ? [[videos[0], 0]]
-        : videos.length === 2 ? [[videos[1], 1], [videos[0], -0.4]]
-        : [[videos[1], -1], [videos[2], 1], [videos[0], 0]];
-      for (const [video, side] of cards) {
-        const cardEl = document.createElement('div');
-        cardEl.className = 'yr-fan-card';
-        cardEl.style.transform = `translate(${side * 32}px, ${Math.abs(side) * 6}px) rotate(${side * 13}deg)`;
-        if (video) {
-          const img = document.createElement('img');
-          img.loading = 'lazy';
-          setListThumb(img, video, String(video.videoId || ''));
-          cardEl.appendChild(img);
-        } else {
-          cardEl.appendChild(svgIcon(iconPath, 28));
-        }
-        fan.appendChild(cardEl);
-      }
-      const nameEl = document.createElement('div');
-      nameEl.className = 'yr-folder-name';
-      nameEl.textContent = name;
-      const countEl = document.createElement('div');
-      countEl.className = 'yr-folder-count';
-      countEl.textContent = countText;
-      folder.appendChild(fan);
-      folder.appendChild(nameEl);
-      folder.appendChild(countEl);
-      return folder;
     };
 
     window.__yrTakeHqLook = (videoEffect, alEnabled, autoCropBlackBars) => {
@@ -2477,7 +2124,6 @@
 
       // === 1. SETTINGS HUB ===
       if (settingsPage === 'home') {
-        openedStandaloneSaved = false;
         const savedVideos = readSavedVideosList();
         const historyVideos = readHistoryList();
         const body = buildSheetLayout(sheet, tr('Cài đặt', 'Settings'), null, null);
@@ -2489,10 +2135,7 @@
             savedVideos.length > 0
               ? tr(`${savedVideos.length} video đã lưu`, `${savedVideos.length} saved ${savedVideos.length === 1 ? 'video' : 'videos'}`)
               : tr('Chưa có video nào được lưu', 'No saved videos yet'),
-            () => {
-              settingsPage = 'saved';
-              renderSettingsContent(sheet);
-            }
+            () => window.AndroidBridge?.openLibrary?.('saved')
           )
         );
 
@@ -2503,10 +2146,7 @@
             historyVideos.length > 0
               ? tr(`${historyVideos.length} video trong 30 ngày qua`, `${historyVideos.length} ${historyVideos.length === 1 ? 'video' : 'videos'} in the last 30 days`)
               : tr('Chưa có lịch sử phát video', 'No watch history yet'),
-            () => {
-              settingsPage = 'history';
-              renderSettingsContent(sheet);
-            }
+            () => window.AndroidBridge?.openLibrary?.('history')
           )
         );
 
@@ -2660,118 +2300,6 @@
         return;
       }
 
-      // === 1A. SAVED VIDEOS (FULL-SCREEN BOOKMARK LIST) ===
-      if (settingsPage === 'saved') {
-        const backPage = openedStandaloneSaved ? null : 'home';
-        const body = buildSheetLayout(sheet, tr('Video đã lưu', 'Saved videos'), backPage, null);
-        const items = readSavedVideosList();
-        const lists = readSavedLists();
-        const folders = document.createElement('div');
-        folders.className = 'yr-folders';
-        for (const name of lists.names) {
-          const videos = items.filter((item) => lists.of[item.videoId] === name);
-          folders.appendChild(
-            buildFolderCard(name, tr(`${videos.length} video`, videos.length === 1 ? '1 video' : `${videos.length} videos`), videos, FOLDER_PATH, () => {
-              openSavedList = name;
-              settingsPage = 'saved_list';
-              renderSettingsContent(sheet);
-            })
-          );
-        }
-        const newCard = buildFolderCard(
-          tr('Danh sách mới', 'New list'),
-          tr('Gom video theo chủ đề', 'Group videos by topic'),
-          [],
-          PLUS_PATH,
-          () => {
-            const field = buildListNameField('', tr('Tạo', 'Create'), (name) => {
-              window.AndroidBridge?.createSavedList?.(name);
-              renderSettingsContent(sheet);
-            });
-            newCard.onclick = null;
-            folders.after(field);
-            field.querySelector('input').focus();
-          }
-        );
-        folders.appendChild(newCard);
-        body.appendChild(folders);
-
-        const loose = items.filter((item) => !lists.names.includes(lists.of[item.videoId]));
-        if (items.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'yr-empty-state';
-          empty.textContent = tr(
-            'Chưa có video nào được lưu. Khi xem video, bấm nút logo R ở góc trên rồi chọn "Lưu video".',
-            'No saved videos yet. While watching a video, tap the R logo button and choose "Save video".'
-          );
-          body.appendChild(empty);
-          return;
-        }
-        if (loose.length === 0) return;
-        if (lists.names.length > 0) {
-          const head = document.createElement('div');
-          head.className = 'yr-list-head';
-          head.textContent = tr('Chưa xếp danh sách', 'Not in a list');
-          body.appendChild(head);
-        }
-        const listEl = document.createElement('div');
-        listEl.className = 'yr-vlist';
-        for (const item of loose) listEl.appendChild(buildSavedCard(item, sheet));
-        body.appendChild(listEl);
-        return;
-      }
-
-      // === 1A-2. ONE LIST OF SAVED VIDEOS ===
-      if (settingsPage === 'saved_list') {
-        const lists = readSavedLists();
-        const tools = document.createElement('div');
-        tools.style.cssText = 'display:flex;gap:8px;';
-        const renameBtn = document.createElement('button');
-        renameBtn.type = 'button';
-        renameBtn.className = 'yr-list-chip';
-        renameBtn.textContent = tr('Đổi tên', 'Rename');
-        const deleteBtn = document.createElement('button');
-        deleteBtn.type = 'button';
-        deleteBtn.className = 'yr-list-chip';
-        deleteBtn.textContent = tr('Xóa danh sách', 'Delete list');
-        deleteBtn.onclick = () => {
-          deleteBtn.textContent = tr('Bấm lần nữa để xóa, video vẫn giữ', 'Tap again to delete, videos are kept');
-          deleteBtn.onclick = () => {
-            window.AndroidBridge?.deleteSavedList?.(openSavedList);
-            settingsPage = 'saved';
-            renderSettingsContent(sheet);
-          };
-        };
-        tools.appendChild(renameBtn);
-        tools.appendChild(deleteBtn);
-        const body = buildSheetLayout(sheet, openSavedList, 'saved', tools);
-        renameBtn.onclick = () => {
-          const field = buildListNameField(openSavedList, tr('Xong', 'Done'), (name) => {
-            openSavedList = window.AndroidBridge?.renameSavedList?.(openSavedList, name) || openSavedList;
-            renderSettingsContent(sheet);
-          });
-          renameBtn.onclick = null;
-          body.prepend(field);
-          field.querySelector('input').focus();
-        };
-        const items = readSavedVideosList().filter((item) => lists.of[item.videoId] === openSavedList);
-        if (items.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'yr-empty-state';
-          empty.textContent = tr(
-            'Danh sách này chưa có video. Bấm hình thư mục cạnh một video đã lưu để thêm vào đây.',
-            'No videos in this list yet. Tap the folder next to a saved video to add it.'
-          );
-          body.appendChild(empty);
-          return;
-        }
-        const listEl = document.createElement('div');
-        listEl.className = 'yr-vlist';
-        for (const item of items) listEl.appendChild(buildSavedCard(item, sheet));
-        body.appendChild(listEl);
-        return;
-      }
-
       // === 1A-3. THE LIST A SAVED VIDEO GOES TO ===
       if (settingsPage === 'pick_list' && listPick) {
         const { videoId, back } = listPick;
@@ -2803,142 +2331,6 @@
         head.textContent = tr('Danh sách mới', 'New list');
         body.appendChild(head);
         body.appendChild(buildListNameField('', tr('Tạo và lưu', 'Create and save'), choose));
-        return;
-      }
-
-      // === 1B. WATCH HISTORY (30 DAYS, FULL-SCREEN LIST) ===
-      if (settingsPage === 'history') {
-        const items = readHistoryList();
-        let clearWrap = null;
-        if (items.length > 0) {
-          clearWrap = document.createElement('div');
-          clearWrap.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
-          const countEl = document.createElement('div');
-          countEl.style.cssText = 'font-size:12px;color:#A8A8A8;';
-          countEl.textContent = tr(
-            `${items.length} video (tự xóa sau 30 ngày)`,
-            `${items.length} ${items.length === 1 ? 'video' : 'videos'} (kept for 30 days)`
-          );
-          const clearBtn = document.createElement('button');
-          clearBtn.type = 'button';
-          clearBtn.textContent = tr('Xóa lịch sử', 'Clear history');
-          clearBtn.style.cssText =
-            'border:1px solid #3A3A3A;background:#202020;color:#FF6B63;border-radius:999px;padding:6px 12px;font:600 12px/1 Roboto,system-ui,sans-serif;cursor:pointer;';
-          clearBtn.onclick = () => {
-            try {
-              window.AndroidBridge?.clearVideoHistory?.();
-            } catch (_) {}
-            renderSettingsContent(sheet);
-          };
-          clearWrap.appendChild(countEl);
-          clearWrap.appendChild(clearBtn);
-        }
-        const body = buildSheetLayout(sheet, tr('Lịch sử đã xem', 'Watch history'), 'home', clearWrap);
-        if (items.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'yr-empty-state';
-          empty.textContent = tr(
-            'Chưa có video nào trong lịch sử 30 ngày qua.',
-            'No watched videos recorded in the last 30 days.'
-          );
-          body.appendChild(empty);
-          return;
-        }
-        const listEl = document.createElement('div');
-        listEl.className = 'yr-vlist';
-        for (const item of items) {
-          const vid = String(item.videoId || '');
-          const posSec = Number(item.positionSec) || 0;
-          const durSec = Number(item.durationSec) || 0;
-          const pct = durSec > 0 ? Math.max(0, Math.min(100, (posSec / durSec) * 100)) : 0;
-
-          const card = document.createElement('div');
-          card.className = 'yr-vitem';
-          card.onclick = () => openListedVideo(item);
-
-          const thumbWrap = document.createElement('div');
-          thumbWrap.className = 'yr-vthumb-wrap';
-          const img = document.createElement('img');
-          img.className = 'yr-vthumb';
-          img.loading = 'lazy';
-          setListThumb(img, item, vid);
-          thumbWrap.appendChild(img);
-          if (pct > 0) {
-            const track = document.createElement('div');
-            track.className = 'yr-vprog-track';
-            const bar = document.createElement('div');
-            bar.className = 'yr-vprog-bar';
-            bar.style.width = `${pct.toFixed(1)}%`;
-            track.appendChild(bar);
-            thumbWrap.appendChild(track);
-          }
-
-          const meta = document.createElement('div');
-          meta.className = 'yr-vmeta';
-          const titleEl = document.createElement('div');
-          titleEl.className = 'yr-vtitle';
-          titleEl.textContent = item.title || vid;
-          meta.appendChild(titleEl);
-
-          const subParts = [];
-          if (item.site) subParts.push(item.site);
-          if (item.author) subParts.push(item.author);
-          const updStr = formatEpochSec(item.updatedAt);
-          if (updStr) subParts.push(updStr);
-          if (subParts.length > 0) {
-            const subEl = document.createElement('div');
-            subEl.className = 'yr-vsub';
-            subEl.textContent = subParts.join(' · ');
-            meta.appendChild(subEl);
-          }
-
-          const chips = document.createElement('div');
-          chips.className = 'yr-vchips';
-          const addChip = (text) => {
-            const c = document.createElement('span');
-            c.className = 'yr-vchip';
-            c.textContent = text;
-            chips.appendChild(c);
-          };
-          if (durSec > 0) {
-            addChip(`${formatTimeSec(posSec)} / ${formatTimeSec(durSec)}`);
-          } else if (posSec > 0) {
-            addChip(formatTimeSec(posSec));
-          }
-          const rate = Number(item.playbackRate) || 1;
-          if (Math.abs(rate - 1) >= 0.05) {
-            addChip(`${rate}x`);
-          }
-          const rot = Number(item.rotationDeg) || 0;
-          if (rot !== 0) {
-            addChip(`${rot}°`);
-          }
-          if (item.paused) {
-            addChip(tr('Tạm dừng', 'Paused'));
-          }
-          if (chips.childNodes.length > 0) meta.appendChild(chips);
-
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'yr-vdel';
-          delBtn.setAttribute('aria-label', tr('Xóa khỏi lịch sử', 'Remove from history'));
-          delBtn.appendChild(
-            svgIcon('M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', 18)
-          );
-          delBtn.onclick = (e) => {
-            e.stopPropagation();
-            try {
-              window.AndroidBridge?.removeVideoHistory?.(vid);
-            } catch (_) {}
-            renderSettingsContent(sheet);
-          };
-
-          card.appendChild(thumbWrap);
-          card.appendChild(meta);
-          card.appendChild(delBtn);
-          listEl.appendChild(card);
-        }
-        body.appendChild(listEl);
         return;
       }
 
@@ -4005,7 +3397,6 @@
     const closeSettingsSheet = () => {
       settingsOpen = false;
       currentBackTarget = null;
-      openedStandaloneSaved = false;
       if (window.AndroidBridge && typeof window.AndroidBridge.setWebOverlayOpen === 'function') {
         lastReportedOverlayOpen = false;
         window.AndroidBridge.setWebOverlayOpen(false);
@@ -4183,8 +3574,7 @@
         if (window.AndroidBridge && typeof window.AndroidBridge.consumePendingStartupPage === 'function') {
           const pending = window.AndroidBridge.consumePendingStartupPage();
           if (pending === 'saved') {
-            openedStandaloneSaved = true;
-            openSettingsSheet('saved');
+            window.AndroidBridge.openLibrary?.('saved');
           } else if (pending) {
             openSettingsSheet(pending);
           }

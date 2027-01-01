@@ -14,10 +14,8 @@
             android:name=".HqActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="false"
-            android:label="@string/hq_player"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
-            android:taskAffinity="${applicationId}.hq"
             android:theme="@style/Theme.MyApplication" />
 
         <!-- Only links shared as text. A filter for all web addresses would offer this app for every link on the phone -->

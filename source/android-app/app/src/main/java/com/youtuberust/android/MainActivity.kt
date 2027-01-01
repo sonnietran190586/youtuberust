@@ -82,6 +82,16 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_KEEP_OPEN_PAGE = "keep_open_page"
         private const val PREFS_NAME = "youtuberust_prefs"
         private const val KEY_APP_SETTINGS = "app_settings_json"
+        private var open = java.lang.ref.WeakReference<MainActivity>(null)
+
+        /** The page's own player gives way to one the page did not open. */
+        fun pauseForHqPlayer() {
+            val page = open.get() ?: return
+            page.runOnUiThread {
+                if (!page.isDestroyed) page.webView.evaluateJavascript("window.__yrGoToHqPlayer && window.__yrGoToHqPlayer();", null)
+            }
+        }
+
         private const val KEY_RESUME_BAR_VIDEO_ID = "resume_bar_video_id"
         private const val KEY_RESUME_BAR_JSON = "resume_bar_json"
         private const val ACTION_PIP_PLAY = "com.youtuberust.android.PIP_PLAY"
@@ -545,6 +555,7 @@ class MainActivity : AppCompatActivity() {
         startupSkeleton.show(watchMode = isWatchOrShortsUrl(initialUrl))
         mainHandler.postDelayed({ dismissStartupSkeleton() }, 6500L)
         webView.loadUrl(initialUrl)
+        open = java.lang.ref.WeakReference(this)
         mainHandler.postDelayed({ AppUpdater.checkOnStartup(this, ioExecutor) }, 2200L)
     }
 
@@ -2307,6 +2318,16 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 suppressAutoPipOnce = true
                 HqHost.openDownloads(this@MainActivity, video)
+            }
+        }
+
+        /** "history" or "saved". */
+        @JavascriptInterface
+        fun openLibrary(page: String) {
+            if (!isTrustedYouTubeOrigin()) return
+            runOnUiThread {
+                suppressAutoPipOnce = true
+                HqHost.openLibrary(this@MainActivity, page)
             }
         }
 

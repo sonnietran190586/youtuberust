@@ -81,11 +81,16 @@ import com.example.core.HqHost
 import com.example.core.PlayerReturn
 import com.example.core.QuickAddSheetState
 import com.example.ui.screens.DownloadsScreen
+import com.example.ui.screens.LibraryBar
+import com.example.ui.screens.LibraryBarHeight
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.LibraryUiState
+import com.example.ui.screens.isLibraryPage
 import com.example.ui.theme.pageBackdrop
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-/** The player, the downloads and their settings. It has a task of its own, so the web page can be opened while it plays. */
+/** The player, the library (history, saved, downloads) and their settings, over the web page in the same task. */
 class HqActivity : ComponentActivity() {
     private val viewModel: FerroViewModel by viewModels()
     private var hasLeft = false
@@ -215,25 +220,29 @@ class HqActivity : ComponentActivity() {
     private fun leaveToWeb() {
         if (hasLeft) return
         if (!openedFromShare) HqHost.app?.openWebPage(this)
-        close(resume = viewModel.playerEngine.state.value.isPlaying)
+        // The web page may lie below; whoever shared a link goes back to where they shared it
+        else if (!isTaskRoot) moveTaskToBack(true)
+        // Alone in its task, it would leave a card among the recent apps that opens the shared video again
+        close(resume = viewModel.playerEngine.state.value.isPlaying, dropTask = openedFromShare && isTaskRoot)
     }
 
     /** The video ends here and now: Android may destroy the screen much later, and the page plays by then. */
-    private fun close(resume: Boolean) {
+    private fun close(resume: Boolean, dropTask: Boolean = isInPipModeState.value) {
         com.example.core.StreamLog.add("player screen closes, web goes on=$resume")
         hasLeft = true
         reportReturn(resume)
         viewModel.closePlayer()
-        finishAndRemoveTask()
+        // Only the small window has a task of its own; the other one holds the web page too
+        if (dropTask) finishAndRemoveTask() else finish()
     }
 
-    /** The web page is back in front: the small window goes, and so does a paused or loading player. Sound only goes on. */
+    /** The web page is back in front: nothing plays on here. What played as sound only goes on there, if that is its video. */
     internal fun onWebPageInFront() {
-        if (hasLeft || isFinishing) return
+        // Opening the app by its icon already finishes what lies over the web page, so that is no reason to leave
+        if (hasLeft) return
         val player = viewModel.playerEngine.state.value
         com.example.core.StreamLog.add("web page in front, small window=${isInPipModeState.value}, playing=${player.isPlaying}")
-        val holdsVideo = player.isLoaded || viewModel.uiState.value.destination == AppDestination.PLAYER
-        if (isInPipModeState.value || (holdsVideo && !player.isPlaying)) close(resume = false)
+        close(resume = player.isPlaying && !isInPipModeState.value)
     }
 
     /** The cover with the link on it: a YouTube video has its page in this app, any other opens where it came from. */
@@ -245,6 +254,12 @@ class HqActivity : ComponentActivity() {
 
     /** A page of the app's menu that only the web side has. */
     private fun openWebSheet(sheet: String) {
+        if (sheet == "history") {
+            reportReturn(resume = false)
+            viewModel.closePlayer()
+            viewModel.navigateTo(AppDestination.HISTORY)
+            return
+        }
         HqHost.app?.openWebSheet(this, sheet)
         close(resume = false)
     }
@@ -278,6 +293,9 @@ class HqActivity : ComponentActivity() {
                 viewModel.navigateTo(AppDestination.LIBRARY)
                 HqHost.video?.let(viewModel::openDownloadForWebVideo)
             }
+            ACTION_LIBRARY -> viewModel.navigateTo(
+                if (intent.getStringExtra(EXTRA_URL) == "saved") AppDestination.SAVED else AppDestination.HISTORY
+            )
             ACTION_SETTINGS -> viewModel.navigateTo(AppDestination.SETTINGS)
         }
         HqHost.video = null
@@ -298,6 +316,7 @@ class HqActivity : ComponentActivity() {
         const val ACTION_PLAY = "com.example.hq.PLAY"
         const val ACTION_PLAY_SHEET = "com.example.hq.PLAY_SHEET"
         const val ACTION_DOWNLOADS = "com.example.hq.DOWNLOADS"
+        const val ACTION_LIBRARY = "com.example.hq.LIBRARY"
         const val ACTION_SETTINGS = "com.example.hq.SETTINGS"
         const val EXTRA_URL = "url"
 
@@ -485,6 +504,8 @@ fun FerroDLApp(
         else if (wasElsewhere) onLeave()
     }
     BackHandler(enabled = uiState.destination != AppDestination.HOME) { viewModel.navigateBack() }
+    val libraryUi = remember { LibraryUiState() }
+    BackHandler(enabled = uiState.destination.isLibraryPage && libraryUi.isInside) { libraryUi.goOut() }
     BackHandler(enabled = isLandscapeFullscreen) { isLandscapeFullscreen = false }
 
     val openSettings = { viewModel.navigateTo(AppDestination.SETTINGS) }
@@ -498,6 +519,7 @@ fun FerroDLApp(
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomPadding = when {
             isImmersivePlayer -> 0.dp
+            uiState.destination.isLibraryPage -> LibraryBarHeight + 28.dp + navBarBottom
             else -> 16.dp + navBarBottom
         }
 
@@ -552,10 +574,21 @@ fun FerroDLApp(
                                 ?: viewModel.openQuickAddFromClipboard(clipboard.getText()?.text.orEmpty())
                         },
                         onOpenSettings = openSettings,
-                        onPlay = viewModel::openTaskInPlayer,
+                        onPlay = {
+                            HqHost.app?.pauseWebVideo()
+                            viewModel.openTaskInPlayer(it)
+                        },
                         onPause = viewModel::pauseDownloadTask,
                         onResume = viewModel::startDownloadTask,
                         onDelete = viewModel::deleteTask,
+                        bottomContentPadding = bottomPadding
+                    )
+
+                    AppDestination.HISTORY, AppDestination.SAVED -> LibraryScreen(
+                        page = uiState.destination,
+                        ui = libraryUi,
+                        viewModel = viewModel,
+                        onOpenPage = onOpenSource,
                         bottomContentPadding = bottomPadding
                     )
 
@@ -586,6 +619,9 @@ fun FerroDLApp(
                         hostState = snackbarHostState,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
+                    if (uiState.destination.isLibraryPage && !isInPipMode) {
+                        LibraryBar(uiState.destination, libraryUi, viewModel, hazeState)
+                    }
                 }
         }
 

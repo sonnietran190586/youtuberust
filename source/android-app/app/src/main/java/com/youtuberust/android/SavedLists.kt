@@ -25,6 +25,9 @@ class SavedLists(context: Context) {
     fun listOf(videoId: String): String = listOf[videoId].orEmpty()
 
     @Synchronized
+    fun ofEach(): Map<String, String> = listOf.toMap()
+
+    @Synchronized
     fun toJson(): String = JSONObject().put("names", JSONArray(names)).put("of", JSONObject(listOf.toMap())).toString()
 
     /** Makes the list when it is new; a name that differs only in case is the same list. Empty when the name is. */

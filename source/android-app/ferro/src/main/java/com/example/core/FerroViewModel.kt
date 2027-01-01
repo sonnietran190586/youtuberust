@@ -69,6 +69,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 enum class AppDestination {
     HOME,
+    HISTORY,
     SAVED,
     MUSIC,
     QUEUE,
@@ -1364,6 +1365,31 @@ class FerroViewModel(application: Application) : AndroidViewModel(application) {
         _previousDestination.value = AppDestination.HOME
     }
 
+    val library = LibraryController(viewModelScope)
+
+    /** From the history or the saved videos, where Back leads again. */
+    fun playFromLibrary(item: LibraryItem) {
+        val cameFrom = _destination.value
+        HqHost.app?.pauseWebVideo()
+        viewModelScope.launch {
+            val position = withContext(Dispatchers.IO) { HqHost.app?.lastPositionMs(item.url) } ?: 0L
+            playWebVideo(WebVideo(item.url, item.title, item.author, "", item.thumbnailUrl, position, item.durationMs, item.speed, item.rotate))
+            _previousDestination.value = cameFrom
+        }
+    }
+
+    fun editLibraryItem(item: LibraryItem, title: String, author: String, thumbnailUrl: String) {
+        val newTitle = title.trim().ifBlank { item.title }
+        val newAuthor = author.trim()
+        val cover = thumbnailUrl.trim().ifBlank { item.thumbnailUrl }
+        library.change { it.edit(item.url, newTitle, newAuthor, cover) }
+        viewModelScope.launch {
+            repository.upsertStreamBookmark(
+                url = item.url, title = newTitle, author = newAuthor, thumbnailUrl = cover, durationMs = item.durationMs, isUserEdit = true
+            )
+        }
+    }
+
     private var lastStream: Pair<QuickAddSheetState, WebVideo?>? = null
 
     /** The same video once more, with a new link. */
@@ -1371,8 +1397,9 @@ class FerroViewModel(application: Application) : AndroidViewModel(application) {
         val (form, web) = lastStream ?: return
         LinkLookups.forget(form.urlInput.trim())
         _quickAdd.value = form
+        val cameFrom = _previousDestination.value
         streamQuickAddUrl(web?.copy(positionMs = playerEngine.state.value.positionMs.takeIf { it > 0L } ?: web.positionMs))
-        _previousDestination.value = AppDestination.HOME
+        _previousDestination.value = cameFrom
     }
 
     /** What the share sheet held when Play was pressed there. */
@@ -2014,6 +2041,7 @@ class FerroViewModel(application: Application) : AndroidViewModel(application) {
         val desc = newDescription.trim()
         playerEngine.updateMetadata(title, author, thumb, desc)
         if (vault.owns(ps.filePath)) return // Nothing about a Vault video is written outside the Vault
+        if (ps.isLiveStream && ps.sourceUrl.isNotBlank()) library.change { it.edit(ps.sourceUrl, title, author, thumb) }
         viewModelScope.launch {
             if (ps.isLiveStream && ps.sourceUrl.isNotBlank()) {
                 repository.upsertStreamBookmark(

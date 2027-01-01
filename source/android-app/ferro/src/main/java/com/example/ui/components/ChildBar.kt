@@ -79,7 +79,11 @@ fun <T> TabsInBar(tabs: List<PillTab<T>>, selected: T, onSelect: (T) -> Unit) {
 
 /** A page's tabs as the editor's own bar lays out its tools: a boxed back button, then large icons with small names. */
 @Composable
-internal fun ChildBarRow(bar: ChildBar, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ChildBarRow(bar: ChildBar, onBack: () -> Unit, modifier: Modifier = Modifier) =
+    ChildTabsRow(bar.tabs, bar.selected, bar::select, onBack, modifier)
+
+@Composable
+internal fun ChildTabsRow(tabs: List<PillTab<*>>, selected: Any?, onSelect: (PillTab<*>) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
@@ -91,25 +95,26 @@ internal fun ChildBarRow(bar: ChildBar, onBack: () -> Unit, modifier: Modifier =
                 .testTag("child_bar_back"),
             contentAlignment = Alignment.Center
         ) { Icon(Icons.Rounded.ChevronLeft, LocalPageStrings.current.back, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp)) }
-        val spread = bar.tabs.size <= 5
+        val spread = tabs.size <= 5
         Row(
             Modifier.weight(1f).fillMaxHeight().then(if (spread) Modifier else Modifier.horizontalScroll(rememberScrollState())),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            bar.tabs.forEach { tab ->
-                val on = tab.value == bar.selected
+            tabs.forEach { tab ->
+                val on = tab.value == selected
                 val tint = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                 Column(
                     (if (spread) Modifier.weight(1f) else Modifier.width(76.dp))
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(12.dp))
                         .semantics { this.selected = on }
-                        .clickable(role = Role.Tab) { bar.select(tab) }
+                        .clickable(role = Role.Tab) { onSelect(tab) }
                         .testTag(tab.testTag),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(FerroSpace.Xs, Alignment.CenterVertically)
                 ) {
-                    if (tab.icon != null) Icon(tab.icon, null, tint = tint, modifier = Modifier.size(28.dp))
+                    if (tab.image != null) tab.image.invoke(Modifier.size(24.dp))
+                    else if (tab.icon != null) Icon(tab.icon, null, tint = tint, modifier = Modifier.size(28.dp))
                     Text(
                         tab.label, style = MaterialTheme.typography.labelSmall, color = tint,
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis

@@ -687,7 +687,7 @@ private fun FormatRow(
 
 /** Which of the user's lists of saved videos the link goes to; a new one is named right here. */
 @Composable
-private fun SavedListRow(url: String, chosen: String?, onChoose: (String) -> Unit) {
+internal fun SavedListRow(url: String, chosen: String?, onChoose: (String) -> Unit) {
     val text = LocalPageStrings.current
     val lists = remember { HqHost.app?.savedLists().orEmpty() }
     val selected = chosen ?: remember(url) { HqHost.app?.savedListOf(url.trim()).orEmpty() }

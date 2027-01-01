@@ -49,7 +49,7 @@ YoutubeRust pairs Android's lightweight WebView with a **native Rust engine (`so
 - **Streaming and downloads depend on yt-dlp.** When a site changes, they may stop working until yt-dlp is updated. Update it, or switch between its Stable, Nightly and Master channels, in **Settings → Check for updates**.
 - **Sign-in:** some videos or sites only play after you sign in. Facebook, Instagram and Threads sign-in is in **Settings**.
 - **Logs:** the app keeps error and playback logs for **30 days** to help find and fix bugs. They stay on your phone and are never sent automatically.
-- **Privacy:** YoutubeRust does not collect user data.
+- **Privacy:** YoutubeRust does not collect user data. To show a website's logo in the history, the app asks Google or DuckDuckGo for it by the site's address only (e.g. `facebook.com`), never the video's.
 - Download only content you have the right to save, and follow the terms of each site.
 
 ### Lưu ý (Tiếng Việt)
@@ -59,7 +59,7 @@ YoutubeRust pairs Android's lightweight WebView with a **native Rust engine (`so
 - **Tạo danh sách** các video đã lưu, không cần tải về.
 - **Xem trực tuyến và tải về phụ thuộc vào yt-dlp.** Khi một trang web thay đổi, hai tính năng này có thể tạm hỏng cho tới khi yt-dlp được cập nhật. Cập nhật trong **Cài đặt → Kiểm tra cập nhật**.
 - **Nhật ký:** app giữ nhật ký lỗi và phát video trong **30 ngày** để tiện theo dõi, sửa lỗi. Nhật ký nằm trong điện thoại, không tự gửi đi đâu.
-- App **không thu thập dữ liệu người dùng**.
+- App **không thu thập dữ liệu người dùng**. Để hiện logo trang web trong lịch sử, app chỉ gửi địa chỉ trang (ví dụ `facebook.com`) tới Google hoặc DuckDuckGo, không gửi link video.
 
 ---
 

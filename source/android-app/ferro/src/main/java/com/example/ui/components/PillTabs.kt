@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.offset
 import com.example.ui.theme.themed
 import com.example.ui.theme.FerroSpace
 
-data class PillTab<T>(val value: T, val label: String, val icon: ImageVector?, val testTag: String)
+data class PillTab<T>(val value: T, val label: String, val icon: ImageVector?, val testTag: String, val image: (@Composable (Modifier) -> Unit)? = null)
 
 /** Place of the tabs in every page's list: right after the title. */
 private const val TABS_INDEX = 1

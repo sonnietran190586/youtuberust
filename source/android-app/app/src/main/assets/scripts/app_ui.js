@@ -53,6 +53,8 @@
     let appSettings = { ...DEFAULT_SETTINGS };
     let settingsOpen = false;
     let settingsPage = 'home';
+    let openSavedList = '';
+    let listPick = null; // { videoId, back } of the video whose list is being chosen
     let currentBackTarget = null;
     let openedStandaloneSaved = false;
     let infoMenuOpenedAt = 0;
@@ -250,27 +252,27 @@
       },
       {
         id: 'enhance_low',
-        label: tr('Enhance · Nhẹ', 'Enhance · Low'),
+        label: tr('Tăng cường · Nhẹ', 'Enhance · Low'),
         desc: tr('Tăng nét nhẹ, màu tươi tự nhiên (0.33)', 'Subtle sharpening & natural colors (0.33)'),
       },
       {
         id: 'enhance_med',
-        label: tr('Enhance · Vừa', 'Enhance · Medium'),
+        label: tr('Tăng cường · Vừa', 'Enhance · Medium'),
         desc: tr('Cân bằng độ nét, tương phản và màu sắc (0.67)', 'Balanced clarity, contrast & color (0.67)'),
       },
       {
         id: 'enhance_high',
-        label: tr('Enhance · Mạnh', 'Enhance · High'),
+        label: tr('Tăng cường · Mạnh', 'Enhance · High'),
         desc: tr('Tăng cường tối đa độ nét & tương phản (1.0)', 'Maximum sharpness & contrast boost (1.0)'),
       },
       {
         id: 'vivid',
-        label: tr('Vivid Colors', 'Vivid Colors'),
+        label: tr('Màu rực rỡ', 'Vivid colors'),
         desc: tr('Làm rực rỡ màu sắc video', 'Boosts video color vibrancy'),
       },
       {
         id: 'sharpen',
-        label: tr('Sharpen', 'Sharpen'),
+        label: tr('Tăng nét', 'Sharpen'),
         desc: tr('Tăng độ sắc nét chi tiết hình ảnh (0.7)', 'Enhances fine image detail (0.7)'),
       },
     ];
@@ -322,7 +324,7 @@
       {
         id: 'preview',
         label: tr('Xem trước / Tóm tắt', 'Preview / Recap'),
-        desc: tr('Recap hoặc preview đoạn sau', 'Summary or upcoming highlight clip'),
+        desc: tr('Tóm tắt hoặc xem trước đoạn sau', 'Summary or upcoming highlight clip'),
         color: '#008fd6',
       },
       {
@@ -345,7 +347,7 @@
       },
       {
         id: 'hook',
-        label: tr('Hook / Câu dẫn', 'Hook / Greetings'),
+        label: tr('Câu dẫn', 'Hook / Greetings'),
         desc: tr('Đoạn câu dẫn hoặc chào hỏi ngắn đầu video', 'Short intro hook or greeting before main content'),
         color: '#395699',
       },
@@ -812,6 +814,81 @@
           background: #2C2C2C;
           color: #FFFFFF;
         }
+        .yr-folders {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+          padding: 8px 0 6px;
+        }
+        .yr-folder {
+          min-width: 0;
+          padding: 12px;
+          border: 0;
+          border-radius: 20px;
+          background: rgba(255, 255, 255, 0.05);
+          color: #FFFFFF;
+          text-align: left;
+          font-family: inherit;
+          cursor: pointer;
+        }
+        .yr-folder:active { background: rgba(255, 255, 255, 0.10); }
+        .yr-fan {
+          position: relative;
+          height: 120px;
+          margin-bottom: 4px;
+        }
+        .yr-fan-card {
+          position: absolute;
+          left: calc(50% - 35px);
+          top: 14px;
+          width: 70px;
+          height: 91px;
+          box-sizing: border-box;
+          border: 1px solid rgba(255, 255, 255, 0.22);
+          border-radius: 10px;
+          overflow: hidden;
+          background: #242424;
+          color: #A8A8A8;
+          box-shadow: 0 4px 8px rgba(0, 0, 0, 0.45);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .yr-fan-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .yr-folder-name {
+          font-size: 14px;
+          font-weight: 600;
+          line-height: 1.4;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .yr-folder-count { font-size: 12px; color: #A8A8A8; }
+        .yr-list-head { padding: 14px 2px 4px; font-size: 13px; font-weight: 600; color: #A8A8A8; }
+        .yr-list-chip {
+          border: 1px solid #353535;
+          border-radius: 999px;
+          background: #242424;
+          color: #F5F5F5;
+          padding: 10px 14px;
+          font: 600 13px/1 Roboto, system-ui, sans-serif;
+          cursor: pointer;
+        }
+        .yr-list-chip.on { background: rgba(255, 59, 48, 0.22); border-color: #FF3B30; }
+        .yr-list-name { display: flex; gap: 8px; padding: 8px 0; }
+        .yr-list-name input {
+          flex: 1 1 auto;
+          min-width: 0;
+          height: 42px;
+          box-sizing: border-box;
+          padding: 0 14px;
+          border: 1px solid #353535;
+          border-radius: 12px;
+          background: #181818;
+          color: #FFFFFF;
+          font: 400 15px/1 Roboto, system-ui, sans-serif;
+          outline: none;
+        }
         .yr-empty-state {
           padding: 40px 18px;
           text-align: center;
@@ -1098,7 +1175,7 @@
 
     const refreshBarAndFloatLabels = () => {
       const setLbl = document.getElementById('__yr_bar_set_lbl');
-      if (setLbl) setLbl.textContent = tr('Thiết lập', 'Config');
+      if (setLbl) setLbl.textContent = tr('Cài đặt', 'Settings');
 
       const floatLbl = document.getElementById('__yr_float_pick_lbl');
       if (floatLbl) floatLbl.textContent = tr('Chọn vùng', 'Pick area');
@@ -1190,7 +1267,7 @@
         );
         const setLabel = document.createElement('span');
         setLabel.id = '__yr_bar_set_lbl';
-        setLabel.textContent = tr('Thiết lập', 'Config');
+        setLabel.textContent = tr('Cài đặt', 'Settings');
         setBtn.appendChild(setLabel);
         setBtn.onclick = () => openSettingsSheet('home');
 
@@ -1299,6 +1376,30 @@
       return icon;
     };
 
+    const openHqPlayerNow = () => {
+      const meta = window.__yrGetHqVideo?.();
+      if (!meta) {
+        showMiniToast(tr('Hãy mở một video trước', 'Open a video first'));
+        return;
+      }
+      const state = window.AndroidBridge?.hqPlayerState?.(meta.videoId);
+      if (state === 'failed') {
+        window.AndroidBridge.retryHqPlayer(meta.videoId);
+        showMiniToast(tr('Đang thử lại Chất lượng cao…', 'Trying High Quality again…'));
+        return;
+      }
+      if (state !== 'ready') {
+        showMiniToast(tr('Chất lượng cao đang tải, chờ một chút nhé', 'High Quality is still loading'));
+        return;
+      }
+      window.__yrGoToHqPlayer?.();
+      window.AndroidBridge.openHqPlayer(
+        JSON.stringify({ ...meta, videoEffect: appSettings.videoEffect || 'off', alEnabled: appSettings.alEnabled !== false, autoCropBlackBars: appSettings.autoCropBlackBars !== false })
+      );
+    };
+
+    window.__yrOpenHqPlayer = openHqPlayerNow;
+
     const openInfoMenu = (anchorBtn) => {
       if (document.getElementById('__yr_info_menu')) {
         if (Date.now() - infoMenuOpenedAt < 350) return;
@@ -1333,6 +1434,7 @@
         item.style.cssText = 'display:block;width:100%;min-height:44px;padding:11px 10px;border:0;border-radius:8px;text-align:left;background:transparent;color:#fff;font:inherit;white-space:nowrap';
         item.onclick = (event) => { event.preventDefault(); event.stopPropagation(); closeInfoMenu(); action(); };
         menu.appendChild(item);
+        return item;
       };
       const toggleRow = (label, initialOn, onChange) => {
         const item = document.createElement('div');
@@ -1429,10 +1531,34 @@
                 })
               );
               showMiniToast(tr('Đã lưu video', 'Video saved'));
+              listPick = { videoId: meta.videoId, back: null };
+              openSettingsSheet('pick_list');
             } catch (_) {}
           }
         }
       );
+      const hqRow = row(tr('Chất lượng cao', 'High Quality'), openHqPlayerNow);
+      hqRow.id = '__yr_hq_row';
+      const syncHqRow = () => {
+        const meta = window.__yrGetHqVideo?.();
+        const state = meta ? window.AndroidBridge?.hqPlayerState?.(meta.videoId) : 'none';
+        hqRow.style.opacity = state === 'ready' ? '1' : '0.4';
+        hqRow.textContent =
+          state === 'loading'
+            ? tr('Chất lượng cao · đang tải…', 'High Quality · loading…')
+            : state === 'failed'
+              ? tr('Chất lượng cao · bấm để thử lại', 'High Quality · tap to retry')
+              : tr('Chất lượng cao', 'High Quality');
+      };
+      syncHqRow();
+      const hqTimer = setInterval(() => {
+        if (hqRow.isConnected) syncHqRow();
+        else clearInterval(hqTimer);
+      }, 500);
+      row(tr('Tải xuống', 'Downloads'), () => {
+        const meta = window.__yrGetHqVideo?.();
+        window.AndroidBridge?.openDownloads?.(meta ? JSON.stringify(meta) : '');
+      });
       row(tr('Lịch sử xem', 'Watch history'), () => openSettingsSheet('history'));
       toggleRow(
         tr('Tự động ẩn nền đen', 'Auto-crop black bars'),
@@ -1453,7 +1579,7 @@
         if (window.AndroidBridge && typeof window.AndroidBridge.reloadPage === 'function') window.AndroidBridge.reloadPage();
         else location.reload();
       });
-      row(tr('Thiết lập','Config'), () => openSettingsSheet('home'));
+      row(tr('Cài đặt', 'Settings'), () => openSettingsSheet('home'));
       (document.fullscreenElement || document.body).appendChild(menu);
       infoMenuOpenedAt = Date.now();
       const mh = Math.ceil(menu.getBoundingClientRect().height || 260);
@@ -1847,7 +1973,7 @@
 
     const buildSheetLayout = (sheet, titleText, backTarget, extraTopEl) => {
       currentBackTarget = backTarget || null;
-      const isFullScreenPage = settingsPage === 'saved' || settingsPage === 'history';
+      const isFullScreenPage = ['saved', 'saved_list', 'history'].includes(settingsPage);
       if (isFullScreenPage) {
         let safeTopDp = 0;
         if (document.fullscreenElement && window.AndroidBridge && typeof window.AndroidBridge.getStatusBarTopDp === 'function') {
@@ -2103,6 +2229,15 @@
       return [];
     };
 
+    const readSavedLists = () => {
+      try {
+        const parsed = JSON.parse(window.AndroidBridge?.savedLists?.() || '{}');
+        return { names: Array.isArray(parsed.names) ? parsed.names : [], of: parsed.of || {} };
+      } catch (_) {
+        return { names: [], of: {} };
+      }
+    };
+
     const readHistoryList = () => {
       try {
         if (window.AndroidBridge && typeof window.AndroidBridge.listVideoHistory === 'function') {
@@ -2132,6 +2267,183 @@
       } catch (_) {
         return '';
       }
+    };
+
+    // Videos of other sites have no page here: HQ Player opens them, where they were left
+    const openListedVideo = (item) => {
+      const vid = String(item.videoId || '');
+      if (!item.site) {
+        navigateToVideoUrl(item.url, vid);
+        return;
+      }
+      closeSettingsSheet();
+      window.__yrGoToHqPlayer?.();
+      window.AndroidBridge?.openHqPlayer?.(JSON.stringify(item));
+    };
+
+    const setListThumb = (img, item, vid) => {
+      if (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('https://')) img.src = item.thumbUrl;
+      else if (!item.site) img.src = `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
+      if (item.site) img.onerror = () => { img.style.visibility = 'hidden'; };
+    };
+
+    const FOLDER_PATH = 'M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z';
+    const PLUS_PATH = 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z';
+
+    const buildSavedCard = (item, sheet) => {
+      const vid = String(item.videoId || '');
+      const card = document.createElement('div');
+      card.className = 'yr-vitem';
+      card.onclick = () => openListedVideo(item);
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'yr-vthumb-wrap';
+      const img = document.createElement('img');
+      img.className = 'yr-vthumb';
+      img.loading = 'lazy';
+      setListThumb(img, item, vid);
+      thumbWrap.appendChild(img);
+
+      const meta = document.createElement('div');
+      meta.className = 'yr-vmeta';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'yr-vtitle';
+      titleEl.textContent = item.title || vid;
+      meta.appendChild(titleEl);
+
+      const subParts = [];
+      if (item.site) subParts.push(item.site);
+      if (item.author) subParts.push(item.author);
+      const savedStr = formatEpochSec(item.savedAt);
+      if (savedStr) subParts.push(savedStr);
+      if (subParts.length > 0) {
+        const subEl = document.createElement('div');
+        subEl.className = 'yr-vsub';
+        subEl.textContent = subParts.join(' · ');
+        meta.appendChild(subEl);
+      }
+
+      if (Number(item.durationSec) > 0) {
+        const chips = document.createElement('div');
+        chips.className = 'yr-vchips';
+        const durChip = document.createElement('span');
+        durChip.className = 'yr-vchip';
+        durChip.textContent = formatTimeSec(item.durationSec);
+        chips.appendChild(durChip);
+        meta.appendChild(chips);
+      }
+
+      const listBtn = document.createElement('button');
+      listBtn.type = 'button';
+      listBtn.className = 'yr-vdel';
+      listBtn.setAttribute('aria-label', tr('Chọn danh sách', 'Choose list'));
+      listBtn.appendChild(svgIcon(FOLDER_PATH, 18));
+      listBtn.onclick = (e) => {
+        e.stopPropagation();
+        listPick = { videoId: vid, back: settingsPage };
+        settingsPage = 'pick_list';
+        renderSettingsContent(sheet);
+      };
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'yr-vdel';
+      delBtn.setAttribute('aria-label', tr('Bỏ lưu video', 'Remove saved video'));
+      delBtn.appendChild(
+        svgIcon('M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', 18)
+      );
+      delBtn.onclick = (e) => {
+        e.stopPropagation();
+        try {
+          window.AndroidBridge?.removeVideoBookmark?.(vid);
+        } catch (_) {}
+        renderSettingsContent(sheet);
+      };
+
+      card.appendChild(thumbWrap);
+      card.appendChild(meta);
+      const buttons = document.createElement('div');
+      buttons.style.cssText = 'flex-shrink:0;';
+      for (const button of [listBtn, delBtn]) {
+        button.style.display = 'flex';
+        buttons.appendChild(button);
+      }
+      card.appendChild(buttons);
+      return card;
+    };
+
+    // A field for a list's name; YouTube's own keyboard shortcuts must not see the typing
+    const buildListNameField = (value, buttonText, onDone) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'yr-list-name';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 60;
+      input.value = value;
+      input.placeholder = tr('Tên danh sách', 'List name');
+      const done = () => {
+        const name = input.value.trim();
+        if (name) onDone(name);
+        else input.focus();
+      };
+      for (const type of ['keydown', 'keypress', 'keyup']) input.addEventListener(type, (e) => e.stopPropagation());
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') done();
+      });
+      const ok = document.createElement('button');
+      ok.type = 'button';
+      ok.className = 'yr-list-chip on';
+      ok.textContent = buttonText;
+      ok.onclick = done;
+      wrap.appendChild(input);
+      wrap.appendChild(ok);
+      return wrap;
+    };
+
+    // The newest three videos spread like a hand of cards, the newest in front in the middle
+    const buildFolderCard = (name, countText, videos, iconPath, onClick) => {
+      const folder = document.createElement('button');
+      folder.type = 'button';
+      folder.className = 'yr-folder';
+      folder.onclick = onClick;
+      const fan = document.createElement('div');
+      fan.className = 'yr-fan';
+      const cards =
+        videos.length === 0 ? [[null, 0]]
+        : videos.length === 1 ? [[videos[0], 0]]
+        : videos.length === 2 ? [[videos[1], 1], [videos[0], -0.4]]
+        : [[videos[1], -1], [videos[2], 1], [videos[0], 0]];
+      for (const [video, side] of cards) {
+        const cardEl = document.createElement('div');
+        cardEl.className = 'yr-fan-card';
+        cardEl.style.transform = `translate(${side * 32}px, ${Math.abs(side) * 6}px) rotate(${side * 13}deg)`;
+        if (video) {
+          const img = document.createElement('img');
+          img.loading = 'lazy';
+          setListThumb(img, video, String(video.videoId || ''));
+          cardEl.appendChild(img);
+        } else {
+          cardEl.appendChild(svgIcon(iconPath, 28));
+        }
+        fan.appendChild(cardEl);
+      }
+      const nameEl = document.createElement('div');
+      nameEl.className = 'yr-folder-name';
+      nameEl.textContent = name;
+      const countEl = document.createElement('div');
+      countEl.className = 'yr-folder-count';
+      countEl.textContent = countText;
+      folder.appendChild(fan);
+      folder.appendChild(nameEl);
+      folder.appendChild(countEl);
+      return folder;
+    };
+
+    window.__yrTakeHqLook = (videoEffect, alEnabled, autoCropBlackBars) => {
+      appSettings.videoEffect = videoEffect;
+      appSettings.alEnabled = alEnabled;
+      appSettings.autoCropBlackBars = autoCropBlackBars;
+      saveSettings();
     };
 
     const navigateToVideoUrl = (url, videoId) => {
@@ -2168,15 +2480,15 @@
         openedStandaloneSaved = false;
         const savedVideos = readSavedVideosList();
         const historyVideos = readHistoryList();
-        const body = buildSheetLayout(sheet, tr('Thiết lập', 'Config'), null, null);
+        const body = buildSheetLayout(sheet, tr('Cài đặt', 'Settings'), null, null);
 
         body.appendChild(
           buildHubRow(
             'M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z',
             tr('Video đã lưu', 'Saved videos'),
             savedVideos.length > 0
-              ? tr(`${savedVideos.length} video đã đánh dấu`, `${savedVideos.length} bookmarked videos`)
-              : tr('Chưa có video nào được lưu', 'No bookmarked videos yet'),
+              ? tr(`${savedVideos.length} video đã lưu`, `${savedVideos.length} saved ${savedVideos.length === 1 ? 'video' : 'videos'}`)
+              : tr('Chưa có video nào được lưu', 'No saved videos yet'),
             () => {
               settingsPage = 'saved';
               renderSettingsContent(sheet);
@@ -2189,11 +2501,23 @@
             'M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z',
             tr('Lịch sử đã xem (30 ngày)', 'Watch history (30 days)'),
             historyVideos.length > 0
-              ? tr(`${historyVideos.length} video trong 30 ngày qua`, `${historyVideos.length} videos in the last 30 days`)
+              ? tr(`${historyVideos.length} video trong 30 ngày qua`, `${historyVideos.length} ${historyVideos.length === 1 ? 'video' : 'videos'} in the last 30 days`)
               : tr('Chưa có lịch sử phát video', 'No watch history yet'),
             () => {
               settingsPage = 'history';
               renderSettingsContent(sheet);
+            }
+          )
+        );
+
+        body.appendChild(
+          buildHubRow(
+            'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
+            tr('Đăng nhập Facebook, Instagram, Threads', 'Facebook, Instagram, Threads sign-in'),
+            tr('Cùng cài đặt Chất lượng cao và tải xuống', 'Also High Quality and download settings'),
+            () => {
+              closeSettingsSheet();
+              window.AndroidBridge?.openSiteAccounts?.();
             }
           )
         );
@@ -2301,7 +2625,7 @@
         body.appendChild(
           buildHubRow(
             'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
-            tr('Mở link YouTube mặc định', 'Default YouTube Link Handler'),
+            tr('Mở liên kết YouTube bằng app này', 'Open YouTube links in this app'),
             isDefaultHandler
               ? tr('Đã bật làm app mở link YouTube mặc định', 'Enabled as default app for YouTube links')
               : tr('Chạm để mở cài đặt Android và chọn mở link mặc định', 'Tap to open Android default link settings'),
@@ -2317,23 +2641,19 @@
         );
         const appVersion =
           window.AndroidBridge && typeof window.AndroidBridge.getAppVersionName === 'function'
-            ? String(window.AndroidBridge.getAppVersionName() || '1.1.0')
-            : '1.1.0';
+            ? String(window.AndroidBridge.getAppVersionName() || '1.2.0')
+            : '1.2.0';
         body.appendChild(
           buildHubRow(
             'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z',
             tr('Kiểm tra cập nhật', 'Check for updates'),
             tr(
-              `Phiên bản hiện tại: v${appVersion} — Chạm để kiểm tra bản mới trên GitHub`,
-              `Current version: v${appVersion} — Tap to check GitHub for updates`
+              `YoutubeRust v${appVersion} và yt-dlp (Chất lượng cao, tải xuống)`,
+              `YoutubeRust v${appVersion} and yt-dlp (High Quality, downloads)`
             ),
             () => {
-              if (
-                window.AndroidBridge &&
-                typeof window.AndroidBridge.checkForUpdatesNow === 'function'
-              ) {
-                window.AndroidBridge.checkForUpdatesNow();
-              }
+              settingsPage = 'updates';
+              renderSettingsContent(sheet);
             }
           )
         );
@@ -2345,6 +2665,38 @@
         const backPage = openedStandaloneSaved ? null : 'home';
         const body = buildSheetLayout(sheet, tr('Video đã lưu', 'Saved videos'), backPage, null);
         const items = readSavedVideosList();
+        const lists = readSavedLists();
+        const folders = document.createElement('div');
+        folders.className = 'yr-folders';
+        for (const name of lists.names) {
+          const videos = items.filter((item) => lists.of[item.videoId] === name);
+          folders.appendChild(
+            buildFolderCard(name, tr(`${videos.length} video`, videos.length === 1 ? '1 video' : `${videos.length} videos`), videos, FOLDER_PATH, () => {
+              openSavedList = name;
+              settingsPage = 'saved_list';
+              renderSettingsContent(sheet);
+            })
+          );
+        }
+        const newCard = buildFolderCard(
+          tr('Danh sách mới', 'New list'),
+          tr('Gom video theo chủ đề', 'Group videos by topic'),
+          [],
+          PLUS_PATH,
+          () => {
+            const field = buildListNameField('', tr('Tạo', 'Create'), (name) => {
+              window.AndroidBridge?.createSavedList?.(name);
+              renderSettingsContent(sheet);
+            });
+            newCard.onclick = null;
+            folders.after(field);
+            field.querySelector('input').focus();
+          }
+        );
+        folders.appendChild(newCard);
+        body.appendChild(folders);
+
+        const loose = items.filter((item) => !lists.names.includes(lists.of[item.videoId]));
         if (items.length === 0) {
           const empty = document.createElement('div');
           empty.className = 'yr-empty-state';
@@ -2355,74 +2707,102 @@
           body.appendChild(empty);
           return;
         }
+        if (loose.length === 0) return;
+        if (lists.names.length > 0) {
+          const head = document.createElement('div');
+          head.className = 'yr-list-head';
+          head.textContent = tr('Chưa xếp danh sách', 'Not in a list');
+          body.appendChild(head);
+        }
         const listEl = document.createElement('div');
         listEl.className = 'yr-vlist';
-        for (const item of items) {
-          const vid = String(item.videoId || '');
-          const card = document.createElement('div');
-          card.className = 'yr-vitem';
-          card.onclick = () => navigateToVideoUrl(item.url, vid);
+        for (const item of loose) listEl.appendChild(buildSavedCard(item, sheet));
+        body.appendChild(listEl);
+        return;
+      }
 
-          const thumbWrap = document.createElement('div');
-          thumbWrap.className = 'yr-vthumb-wrap';
-          const img = document.createElement('img');
-          img.className = 'yr-vthumb';
-          img.loading = 'lazy';
-          img.src =
-            (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('https://'))
-              ? item.thumbUrl
-              : `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
-          thumbWrap.appendChild(img);
-
-          const meta = document.createElement('div');
-          meta.className = 'yr-vmeta';
-          const titleEl = document.createElement('div');
-          titleEl.className = 'yr-vtitle';
-          titleEl.textContent = item.title || vid;
-          meta.appendChild(titleEl);
-
-          const subParts = [];
-          if (item.author) subParts.push(item.author);
-          const savedStr = formatEpochSec(item.savedAt);
-          if (savedStr) subParts.push(savedStr);
-          if (subParts.length > 0) {
-            const subEl = document.createElement('div');
-            subEl.className = 'yr-vsub';
-            subEl.textContent = subParts.join(' · ');
-            meta.appendChild(subEl);
-          }
-
-          if (Number(item.durationSec) > 0) {
-            const chips = document.createElement('div');
-            chips.className = 'yr-vchips';
-            const durChip = document.createElement('span');
-            durChip.className = 'yr-vchip';
-            durChip.textContent = formatTimeSec(item.durationSec);
-            chips.appendChild(durChip);
-            meta.appendChild(chips);
-          }
-
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'yr-vdel';
-          delBtn.setAttribute('aria-label', tr('Xóa khỏi đã lưu', 'Remove bookmark'));
-          delBtn.appendChild(
-            svgIcon('M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', 18)
-          );
-          delBtn.onclick = (e) => {
-            e.stopPropagation();
-            try {
-              window.AndroidBridge?.removeVideoBookmark?.(vid);
-            } catch (_) {}
+      // === 1A-2. ONE LIST OF SAVED VIDEOS ===
+      if (settingsPage === 'saved_list') {
+        const lists = readSavedLists();
+        const tools = document.createElement('div');
+        tools.style.cssText = 'display:flex;gap:8px;';
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'yr-list-chip';
+        renameBtn.textContent = tr('Đổi tên', 'Rename');
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'yr-list-chip';
+        deleteBtn.textContent = tr('Xóa danh sách', 'Delete list');
+        deleteBtn.onclick = () => {
+          deleteBtn.textContent = tr('Bấm lần nữa để xóa, video vẫn giữ', 'Tap again to delete, videos are kept');
+          deleteBtn.onclick = () => {
+            window.AndroidBridge?.deleteSavedList?.(openSavedList);
+            settingsPage = 'saved';
             renderSettingsContent(sheet);
           };
-
-          card.appendChild(thumbWrap);
-          card.appendChild(meta);
-          card.appendChild(delBtn);
-          listEl.appendChild(card);
+        };
+        tools.appendChild(renameBtn);
+        tools.appendChild(deleteBtn);
+        const body = buildSheetLayout(sheet, openSavedList, 'saved', tools);
+        renameBtn.onclick = () => {
+          const field = buildListNameField(openSavedList, tr('Xong', 'Done'), (name) => {
+            openSavedList = window.AndroidBridge?.renameSavedList?.(openSavedList, name) || openSavedList;
+            renderSettingsContent(sheet);
+          });
+          renameBtn.onclick = null;
+          body.prepend(field);
+          field.querySelector('input').focus();
+        };
+        const items = readSavedVideosList().filter((item) => lists.of[item.videoId] === openSavedList);
+        if (items.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'yr-empty-state';
+          empty.textContent = tr(
+            'Danh sách này chưa có video. Bấm hình thư mục cạnh một video đã lưu để thêm vào đây.',
+            'No videos in this list yet. Tap the folder next to a saved video to add it.'
+          );
+          body.appendChild(empty);
+          return;
         }
+        const listEl = document.createElement('div');
+        listEl.className = 'yr-vlist';
+        for (const item of items) listEl.appendChild(buildSavedCard(item, sheet));
         body.appendChild(listEl);
+        return;
+      }
+
+      // === 1A-3. THE LIST A SAVED VIDEO GOES TO ===
+      if (settingsPage === 'pick_list' && listPick) {
+        const { videoId, back } = listPick;
+        const lists = readSavedLists();
+        const current = lists.names.includes(lists.of[videoId]) ? lists.of[videoId] : '';
+        const body = buildSheetLayout(sheet, tr('Lưu vào danh sách', 'Save to list'), back, null);
+        const choose = (name) => {
+          window.AndroidBridge?.putInSavedList?.(videoId, name);
+          if (!back) {
+            closeSettingsSheet();
+            return;
+          }
+          settingsPage = back;
+          renderSettingsContent(sheet);
+        };
+        const chips = document.createElement('div');
+        chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;padding:8px 0;';
+        for (const name of ['', ...lists.names]) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = name === current ? 'yr-list-chip on' : 'yr-list-chip';
+          chip.textContent = name || tr('Không có', 'None');
+          chip.onclick = () => choose(name);
+          chips.appendChild(chip);
+        }
+        body.appendChild(chips);
+        const head = document.createElement('div');
+        head.className = 'yr-list-head';
+        head.textContent = tr('Danh sách mới', 'New list');
+        body.appendChild(head);
+        body.appendChild(buildListNameField('', tr('Tạo và lưu', 'Create and save'), choose));
         return;
       }
 
@@ -2437,7 +2817,7 @@
           countEl.style.cssText = 'font-size:12px;color:#A8A8A8;';
           countEl.textContent = tr(
             `${items.length} video (tự xóa sau 30 ngày)`,
-            `${items.length} videos (kept for 30 days)`
+            `${items.length} ${items.length === 1 ? 'video' : 'videos'} (kept for 30 days)`
           );
           const clearBtn = document.createElement('button');
           clearBtn.type = 'button';
@@ -2474,17 +2854,14 @@
 
           const card = document.createElement('div');
           card.className = 'yr-vitem';
-          card.onclick = () => navigateToVideoUrl(item.url, vid);
+          card.onclick = () => openListedVideo(item);
 
           const thumbWrap = document.createElement('div');
           thumbWrap.className = 'yr-vthumb-wrap';
           const img = document.createElement('img');
           img.className = 'yr-vthumb';
           img.loading = 'lazy';
-          img.src =
-            (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('https://'))
-              ? item.thumbUrl
-              : `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
+          setListThumb(img, item, vid);
           thumbWrap.appendChild(img);
           if (pct > 0) {
             const track = document.createElement('div');
@@ -2504,6 +2881,7 @@
           meta.appendChild(titleEl);
 
           const subParts = [];
+          if (item.site) subParts.push(item.site);
           if (item.author) subParts.push(item.author);
           const updStr = formatEpochSec(item.updatedAt);
           if (updStr) subParts.push(updStr);
@@ -2600,6 +2978,67 @@
           );
         }
         body.appendChild(secStart);
+        return;
+      }
+
+      // === 1C. UPDATES: THE APP AND YT-DLP ===
+      if (settingsPage === 'updates') {
+        const body = buildSheetLayout(sheet, tr('Kiểm tra cập nhật', 'Check for updates'), 'home', null);
+        const updateIcon = 'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z';
+        const secApp = makeSec('YoutubeRust');
+        secApp.appendChild(
+          buildHubRow(
+            updateIcon,
+            tr('Kiểm tra bản mới của app', 'Check for a new app version'),
+            tr('Đang dùng v', 'In use: v') + String(window.AndroidBridge?.getAppVersionName?.() || ''),
+            () => window.AndroidBridge?.checkForUpdatesNow?.()
+          )
+        );
+        body.appendChild(secApp);
+
+        const secYtDlp = makeSec(tr('yt-dlp (Chất lượng cao và tải xuống)', 'yt-dlp (High Quality and downloads)'));
+        const readStatus = () => {
+          try { return JSON.parse(window.AndroidBridge?.ytDlpStatus?.() || '{}'); } catch (_) { return {}; }
+        };
+        const status = readStatus();
+        const channel = status.channel || 'STABLE';
+        const inUse = status.version || tr('đang đọc…', 'reading…');
+        secYtDlp.appendChild(
+          buildHubRow(
+            updateIcon,
+            status.busy ? tr('Đang cập nhật yt-dlp…', 'Updating yt-dlp…') : tr('Cập nhật yt-dlp ngay', 'Update yt-dlp now'),
+            status.message || tr(`Đang dùng ${inUse}`, `In use: ${inUse}`),
+            () => {
+              if (status.busy) return;
+              window.AndroidBridge?.updateYtDlp?.(channel);
+              setTimeout(() => renderSettingsContent(sheet), 150);
+            }
+          )
+        );
+        for (const opt of [
+          { id: 'STABLE', label: 'Stable', desc: tr('Bản ổn định, nên dùng.', 'The stable build, recommended.') },
+          { id: 'NIGHTLY', label: 'Nightly', desc: tr('Ra mỗi ngày, sửa lỗi sớm hơn khi YouTube đổi.', 'Built daily, gets YouTube fixes sooner.') },
+          { id: 'MASTER', label: 'Master', desc: tr('Mới nhất, có thể chưa ổn định.', 'The very latest, may be unstable.') },
+        ]) {
+          secYtDlp.appendChild(
+            buildRadioRow(opt.label, opt.desc, channel === opt.id, () => {
+              if (status.busy) return;
+              window.AndroidBridge?.updateYtDlp?.(opt.id);
+              setTimeout(() => renderSettingsContent(sheet), 150);
+            })
+          );
+        }
+        body.appendChild(secYtDlp);
+        // The version is read, and the update done, outside the page
+        const shown = JSON.stringify(status);
+        const timer = setInterval(() => {
+          if (!secYtDlp.isConnected || settingsPage !== 'updates') {
+            clearInterval(timer);
+          } else if (JSON.stringify(readStatus()) !== shown) {
+            clearInterval(timer);
+            renderSettingsContent(sheet);
+          }
+        }, 700);
         return;
       }
 
@@ -2704,7 +3143,7 @@
           { id: 'general', label: tr('Chung', 'General') },
           { id: 'light', label: tr('Ánh sáng', 'Lighting') },
           { id: 'color', label: tr('Màu sắc', 'Color') },
-          { id: 'perf', label: tr('Hiệu năng', 'Perf') },
+          { id: 'perf', label: tr('Hiệu năng', 'Performance') },
         ]) {
           const tBtn = document.createElement('button');
           tBtn.type = 'button';
@@ -2747,9 +3186,9 @@
           );
           addAlToggle(
             sec1,
-            tr('Save Mode (Tiết kiệm pin khi không sạc)', 'Save Mode (Battery saver)'),
+            tr('Tiết kiệm pin khi rút sạc', 'Save battery when unplugged'),
             tr(
-              'Khi rút sạc, chỉ dùng ảnh thumbnail làm nền tĩnh; cắm sạc tự chạy thời gian thực.',
+              'Khi rút sạc, chỉ dùng ảnh bìa làm nền tĩnh; cắm sạc tự chạy thời gian thực.',
               'Uses a static video thumbnail on battery; switches to realtime while charging.'
             ),
             'alSaveMode'
@@ -2794,29 +3233,29 @@
           body.appendChild(resetRow);
         } else if (alTab === 'light') {
           const secL = makeSec(tr('Độ mờ, độ tỏa & chuyển cảnh', 'Blur, Spread & Transitions'));
-          addSliderRow(secL, tr('Độ mờ (Blur)', 'Blur'), '', 'alBlur', 0, 100, 1, '%');
-          addSliderRow(secL, tr('Kích thước viền lấy mẫu (Edge)', 'Edge sample size'), '', 'alEdge', 2, 50, 1, '%');
-          addSliderRow(secL, tr('Độ tỏa (Spread)', 'Spread'), '', 'alSpread', 0, 400, 1, '%');
-          addSliderRow(secL, tr('Điểm bắt đầu mờ (Fade start)', 'Fade start'), '', 'alSpreadFadeStart', -50, 100, 1, '%');
-          addSliderRow(secL, tr('Độ cong suy giảm (Fade curve)', 'Fade curve'), '', 'alSpreadFadeCurve', 1, 100, 1, '%');
-          addSliderRow(secL, tr('Làm mượt chuyển cảnh (Frame fading)', 'Frame fading'), '', 'alFrameFading', 0, 100, 1, '%');
-          addSliderRow(secL, tr('Giảm nhấp nháy (Flicker reduction)', 'Flicker reduction'), '', 'alFlickerReduction', 0, 100, 1, '%');
-          addAlToggle(secL, tr('Chuyển động mượt (Frame blending)', 'Smooth motion (Frame blending)'), '', 'alFrameBlending');
-          addSliderRow(secL, tr('Cường độ Frame blending', 'Frame blending smoothness'), '', 'alFrameBlendingSmoothness', 0, 100, 1, '%');
+          addSliderRow(secL, tr('Độ mờ', 'Blur'), '', 'alBlur', 0, 100, 1, '%');
+          addSliderRow(secL, tr('Kích thước viền lấy mẫu', 'Edge sample size'), '', 'alEdge', 2, 50, 1, '%');
+          addSliderRow(secL, tr('Độ tỏa', 'Spread'), '', 'alSpread', 0, 400, 1, '%');
+          addSliderRow(secL, tr('Điểm bắt đầu mờ', 'Fade start'), '', 'alSpreadFadeStart', -50, 100, 1, '%');
+          addSliderRow(secL, tr('Độ cong suy giảm', 'Fade curve'), '', 'alSpreadFadeCurve', 1, 100, 1, '%');
+          addSliderRow(secL, tr('Làm mượt chuyển cảnh', 'Frame fading'), '', 'alFrameFading', 0, 100, 1, '%');
+          addSliderRow(secL, tr('Giảm nhấp nháy', 'Flicker reduction'), '', 'alFlickerReduction', 0, 100, 1, '%');
+          addAlToggle(secL, tr('Chuyển màu mượt', 'Smooth transitions'), '', 'alFrameBlending');
+          addSliderRow(secL, tr('Độ mượt chuyển màu', 'Transition smoothness'), '', 'alFrameBlendingSmoothness', 0, 100, 1, '%');
           body.appendChild(secL);
 
           const secD = makeSec(tr('Hướng tỏa ánh sáng', 'Light Directions'));
-          addAlToggle(secD, tr('Phía trên (Top)', 'Top'), '', 'alDirTop');
-          addAlToggle(secD, tr('Bên phải (Right)', 'Right'), '', 'alDirRight');
-          addAlToggle(secD, tr('Phía dưới (Bottom)', 'Bottom'), '', 'alDirBottom');
-          addAlToggle(secD, tr('Bên trái (Left)', 'Left'), '', 'alDirLeft');
+          addAlToggle(secD, tr('Phía trên', 'Top'), '', 'alDirTop');
+          addAlToggle(secD, tr('Bên phải', 'Right'), '', 'alDirRight');
+          addAlToggle(secD, tr('Phía dưới', 'Bottom'), '', 'alDirBottom');
+          addAlToggle(secD, tr('Bên trái', 'Left'), '', 'alDirLeft');
           body.appendChild(secD);
         } else if (alTab === 'color') {
           const secC = makeSec(tr('Màu sắc Ambient Light', 'Ambient Light Colors'));
-          addSliderRow(secC, tr('Độ sáng (Brightness)', 'Brightness'), '', 'alBrightness', 0, 200, 1, '%');
-          addSliderRow(secC, tr('Tương phản (Contrast)', 'Contrast'), '', 'alContrast', 0, 200, 1, '%');
-          addSliderRow(secC, tr('Độ rực màu (Vibrance)', 'Vibrance'), '', 'alVibrance', 0, 200, 1, '%');
-          addSliderRow(secC, tr('Độ bão hòa (Saturation)', 'Saturation'), '', 'alSaturation', 0, 200, 1, '%');
+          addSliderRow(secC, tr('Độ sáng', 'Brightness'), '', 'alBrightness', 0, 200, 1, '%');
+          addSliderRow(secC, tr('Tương phản', 'Contrast'), '', 'alContrast', 0, 200, 1, '%');
+          addSliderRow(secC, tr('Độ rực màu', 'Vibrance'), '', 'alVibrance', 0, 200, 1, '%');
+          addSliderRow(secC, tr('Độ bão hòa', 'Saturation'), '', 'alSaturation', 0, 200, 1, '%');
           body.appendChild(secC);
         } else {
           const secP = makeSec(tr('Hiệu năng & Chất lượng', 'Performance & Quality'));
@@ -2827,7 +3266,7 @@
             tr('Tự hạ xuống 1 fps nếu hình ảnh ít thay đổi.', 'Drops to 1 fps when video is paused or still.'),
             'alEnergySaver'
           );
-          addSliderRow(secP, tr('Khử dải màu (Debanding)', 'Debanding'), '', 'alDebanding', 0, 100, 1, '%');
+          addSliderRow(secP, tr('Khử dải màu', 'Debanding'), '', 'alDebanding', 0, 100, 1, '%');
           body.appendChild(secP);
         }
         return;
@@ -2850,8 +3289,8 @@
             saveSettings();
           }
         );
-        addSliderRow(secNewUi, tr('Độ lan bóng (Shadow size)', 'Shadow size'), '', 'videoShadowSize', 0, 100, 1, 'px');
-        addSliderRow(secNewUi, tr('Độ đậm bóng (Shadow opacity)', 'Shadow opacity'), '', 'videoShadowOpacity', 0, 100, 1, '%');
+        addSliderRow(secNewUi, tr('Độ lan bóng', 'Shadow size'), '', 'videoShadowSize', 0, 100, 1, 'px');
+        addSliderRow(secNewUi, tr('Độ đậm bóng', 'Shadow opacity'), '', 'videoShadowOpacity', 0, 100, 1, '%');
         body.appendChild(secNewUi);
         return;
       }
@@ -3731,6 +4170,8 @@
       requestAnimationFrame(check);
     };
 
+    window.__yrOpenSheet = (page) => openSettingsSheet(page);
+
     const initUi = () => {
       loadSettingsFromBridge();
       attachMediaDiagnostics();
@@ -3744,6 +4185,8 @@
           if (pending === 'saved') {
             openedStandaloneSaved = true;
             openSettingsSheet('saved');
+          } else if (pending) {
+            openSettingsSheet(pending);
           }
         }
       } catch (_) {}

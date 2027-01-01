@@ -35,7 +35,7 @@ object AppUpdater {
     private const val KEY_LAST_CHECK_MS = "updater_last_check_ms"
     private const val KEY_SKIPPED_TAG = "updater_skipped_tag"
     private const val CHECK_COOLDOWN_MS = 24L * 60L * 60L * 1000L
-    private const val MAX_APK_BYTES = 100L * 1024L * 1024L
+    private const val MAX_APK_BYTES = 250L * 1024L * 1024L
     private const val MAX_API_JSON_BYTES = 512 * 1024
     private const val UPDATE_APK_FILE_NAME = "YoutubeRust-update.apk"
 

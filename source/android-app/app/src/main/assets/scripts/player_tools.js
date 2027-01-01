@@ -49,6 +49,7 @@
       if (rotBtn && !rotBtn.closest('#__yr_player_actions')) rotBtn.remove();
       const pipBtn = document.getElementById('__yr_pip_btn');
       if (pipBtn && !pipBtn.closest('#__yr_player_actions')) pipBtn.remove();
+      document.getElementById('__yr_hq_btn')?.remove();
     };
 
     const getActiveVideo = () => {
@@ -214,6 +215,7 @@
         html.__yr-pip-mode #__yr_fs_bar,
         html.__yr-pip-mode #__yr_rotate_btn,
         html.__yr-pip-mode #__yr_pip_btn,
+        html.__yr-pip-mode #__yr_hq_btn,
         html.__yr-pip-mode .ytp-chrome-bottom,
         html.__yr-pip-mode .ytp-chrome-top,
         html.__yr-pip-mode #player-control-overlay,
@@ -1420,8 +1422,40 @@
         hostRow.insertBefore(rotBtn, fsBtn);
         hostRow.insertBefore(pipBtn, fsBtn);
       }
+
+      // HQ Player leads the row
+      let hqBtn = document.getElementById('__yr_hq_btn');
+      if (!hqBtn) {
+        hqBtn = makeInlineControlBtn('__yr_hq_btn', tr('Chất lượng cao', 'High Quality'), '', () => {
+          window.__yrOpenHqPlayer?.();
+          syncHqButton();
+        });
+        const circle = hqBtn.querySelector('.yr-ctrl-circle');
+        circle.textContent = 'HQ';
+        circle.style.font = '700 13px/1 Roboto,system-ui,sans-serif';
+        if (isYtp) hqBtn.className = 'ytp-button';
+      }
+      applyCircleStyle(hqBtn, circleMetrics, outerH);
+      const firstBtn = alBtn || rotBtn;
+      if (
+        hqBtn.parentElement !== hostRow ||
+        !(hqBtn.compareDocumentPosition(firstBtn) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        hostRow.insertBefore(hqBtn, firstBtn);
+      }
+      syncHqButton();
       syncLandscapeFullscreenBar();
     };
+
+    // Dim until HQ Player can start at once
+    const syncHqButton = () => {
+      const label = document.querySelector('#__yr_hq_btn .yr-ctrl-circle');
+      const id = label && getVideoId();
+      if (id) label.style.opacity = window.AndroidBridge?.hqPlayerState?.(id) === 'ready' ? '1' : '0.5';
+    };
+    setInterval(() => {
+      if (!window.__yrBgOrPipActive) syncHqButton();
+    }, 1000);
 
     const getVideoMetadata = (expectedVideoId) => {
       const id = String(expectedVideoId || getVideoId() || '').trim();
@@ -2256,7 +2290,54 @@
       } catch (_) {}
     };
 
+    // What HQ Player starts from
+    window.__yrGetHqVideo = () => {
+      const id = getVideoId();
+      if (!id) return null;
+      const meta = getVideoMetadata(id);
+      const { video } = getPlayerElements();
+      let description = '';
+      try {
+        const details = document.getElementById('movie_player')?.getPlayerResponse?.()?.videoDetails;
+        if (details?.videoId === id) description = String(details.shortDescription || '');
+      } catch (_) {}
+      return {
+        videoId: id,
+        url: `https://m.youtube.com/watch?v=${encodeURIComponent(id)}`,
+        title: meta.title || '',
+        author: meta.author || '',
+        description,
+        thumbUrl: meta.thumbUrl || `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`,
+        positionSec: Number(video?.currentTime) || 0,
+        durationSec: Number.isFinite(video?.duration) ? video.duration : 0,
+        playbackRate: Number(video?.playbackRate) || 1,
+        rotationDeg,
+      };
+    };
+
+    // While HQ Player has the video, the paused page must not write its older position over the newer one
+    let hqPlayerHasVideo = false;
+    window.__yrGoToHqPlayer = () => {
+      saveVideoStateIfDue(true);
+      hqPlayerHasVideo = true;
+      window.__yrSetVideoPlaying?.(false);
+    };
+    window.__yrHqReturned = (back) => {
+      hqPlayerHasVideo = false;
+      if (!back || !back.videoId || back.videoId !== getVideoId()) return;
+      pendingVideoStateRestore = null;
+      window.__yrSeekVideoTo?.(back.positionSec);
+      window.__yrSetPlaybackRate?.(back.playbackRate, true);
+      if ([0, 90, 180, 270].includes(back.rotationDeg)) {
+        rotationDeg = back.rotationDeg;
+        applyVideoAndContainerRotation();
+      }
+      window.__yrTakeHqLook?.(back.videoEffect, back.alEnabled, back.autoCropBlackBars);
+      if (back.resume) window.__yrSetVideoPlaying?.(true);
+    };
+
     const saveVideoStateIfDue = (force = false) => {
+      if (hqPlayerHasVideo) return;
       const id = currentVideoId;
       const { video } = getPlayerElements();
       const now = Date.now();

@@ -42,6 +42,11 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import com.example.core.HqHost
+import com.example.core.LinkLookups
+import com.example.core.WebVideo
+import com.example.core.YtDlpUpdates
+import com.example.data.model.YtDlpChannel
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -73,6 +78,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
+        const val EXTRA_SHEET = "sheet"
+        const val EXTRA_KEEP_OPEN_PAGE = "keep_open_page"
         private const val PREFS_NAME = "youtuberust_prefs"
         private const val KEY_APP_SETTINGS = "app_settings_json"
         private const val KEY_RESUME_BAR_VIDEO_ID = "resume_bar_video_id"
@@ -531,6 +538,10 @@ class MainActivity : AppCompatActivity() {
         } else {
             resolveStartupUrl()
         }
+        intent.getStringExtra(EXTRA_SHEET)?.let {
+            setIntent(Intent(Intent.ACTION_MAIN))
+            pendingStartupPage = it
+        }
         startupSkeleton.show(watchMode = isWatchOrShortsUrl(initialUrl))
         mainHandler.postDelayed({ dismissStartupSkeleton() }, 6500L)
         webView.loadUrl(initialUrl)
@@ -539,9 +550,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_SHEET)?.let { sheet ->
+            webView.evaluateJavascript("window.__yrOpenSheet && window.__yrOpenSheet(${JSONObject.quote(sheet)});", null)
+            return
+        }
         val url = resolveIncomingYouTubeUrl(intent) ?: return
         setIntent(Intent(Intent.ACTION_MAIN))
         pendingStartupPage = ""
+        // Back from HQ Player to the video whose page is still open
+        if (intent.getBooleanExtra(EXTRA_KEEP_OPEN_PAGE, false) &&
+            YoutubeRustApp.youTubeId(url) == YoutubeRustApp.youTubeId(webView.url.orEmpty())
+        ) return
         saveVideoStateThen { webView.loadUrl(url) }
     }
 
@@ -569,8 +588,10 @@ class MainActivity : AppCompatActivity() {
     private fun resolveLatestWatchedVideoUrl(): String? {
         return runCatching {
             val arr = org.json.JSONArray(RustBridge.nativeListVideoHistory())
-            if (arr.length() == 0) return null
-            val first = arr.optJSONObject(0) ?: return null
+            // The list also holds videos of other sites, which this page cannot open
+            val first = (0 until arr.length()).firstNotNullOfOrNull { i ->
+                arr.optJSONObject(i)?.takeIf { it.optString("site", "").isEmpty() }
+            } ?: return null
             val savedUrl = first.optString("url", "").trim()
             if (savedUrl.isNotEmpty() && isYouTubeHostUrl(savedUrl)) {
                 return savedUrl
@@ -1446,7 +1467,56 @@ class MainActivity : AppCompatActivity() {
             clearResumeBarCandidate()
         }
         AppUpdater.resumePendingInstallIfPermitted(this)
+        if (!effectivePip) HqHost.webPageInFront()
+        takeBackFromHqPlayer()
     }
+
+    /** The page's video goes on where, and as, HQ Player left it. */
+    private fun takeBackFromHqPlayer() {
+        if (!::webView.isInitialized) return
+        val back = HqHost.takeReturn()
+        val state = back?.let {
+            JSONObject()
+                .put("videoId", YoutubeRustApp.youTubeId(it.url).orEmpty())
+                .put("positionSec", it.positionMs / 1000.0)
+                .put("playbackRate", it.speed.toDouble())
+                .put("rotationDeg", it.rotate)
+                .put("videoEffect", if (it.effect == "ENHANCE_MEDIUM") "enhance_med" else it.effect.lowercase())
+                .put("alEnabled", it.ambilight)
+                .put("autoCropBlackBars", it.cropBlackBars)
+                .put("resume", it.resume)
+        }
+        webView.evaluateJavascript("window.__yrHqReturned && window.__yrHqReturned(${state ?: "null"});", null)
+    }
+
+    private fun webVideoFrom(json: String): WebVideo? = runCatching {
+        val o = JSONObject(json)
+        val url = o.getString("url")
+        if (Uri.parse(url).scheme !in setOf("http", "https")) return null
+        val effect = o.optString("videoEffect", "")
+        val duration = (o.optDouble("durationSec", 0.0) * 1000).toLong()
+        val onPage = YoutubeRustApp.youTubeId(url) != null
+        // A saved link was saved at its start; the history knows how far it came
+        val position = HqHost.app?.lastPositionMs(url)?.takeIf { !onPage }
+            ?: (o.optDouble("positionSec", 0.0) * 1000).toLong().coerceAtLeast(0L)
+        WebVideo(
+            url = YoutubeRustApp.youTubeId(url)?.let(::hqUrl) ?: url,
+            title = o.optString("title", ""),
+            author = o.optString("author", ""),
+            description = o.optString("description", ""),
+            thumbnailUrl = o.optString("thumbUrl", "").takeIf { it.startsWith("https://") }.orEmpty(),
+            positionMs = if (duration > 0L && position > duration - 3_000L) 0L else position,
+            durationMs = duration,
+            speed = o.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.25f, 3f),
+            rotate = o.optInt("rotationDeg", 0).takeIf { it in setOf(0, 90, 180, 270) } ?: 0,
+            effect = if (effect == "enhance_med") "ENHANCE_MEDIUM" else effect.uppercase(),
+            ambilight = if (o.has("alEnabled")) o.getBoolean("alEnabled") else null,
+            cropBlackBars = if (o.has("autoCropBlackBars")) o.getBoolean("autoCropBlackBars") else null
+        )
+    }.getOrNull()
+
+    /** One spelling, so that the lookup made ahead is found again. */
+    private fun hqUrl(videoId: String) = "https://www.youtube.com/watch?v=$videoId"
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -1886,6 +1956,7 @@ class MainActivity : AppCompatActivity() {
                 .edit()
                 .putString(KEY_APP_SETTINGS, json)
                 .apply()
+            (application as YoutubeRustApp).syncLanguage()
             runCatching {
                 applyCachedSettingsFromJson(JSONObject(json))
             }
@@ -1927,7 +1998,35 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun removeVideoBookmark(videoId: String): String =
-            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else RustBridge.nativeRemoveVideoBookmark(videoId)
+            if (!isTrustedYouTubeOrigin()) "error:untrusted_origin" else {
+                savedLists.put(videoId, "")
+                RustBridge.nativeRemoveVideoBookmark(videoId)
+            }
+
+        private val savedLists get() = (application as YoutubeRustApp).savedLists
+
+        /** {"names": [...], "of": {videoId: name}} */
+        @JavascriptInterface
+        fun savedLists(): String = if (!isTrustedYouTubeOrigin()) "{}" else savedLists.toJson()
+
+        @JavascriptInterface
+        fun createSavedList(name: String) {
+            if (isTrustedYouTubeOrigin()) savedLists.create(name)
+        }
+
+        @JavascriptInterface
+        fun putInSavedList(videoId: String, name: String) {
+            if (isTrustedYouTubeOrigin()) savedLists.put(videoId, name)
+        }
+
+        @JavascriptInterface
+        fun renameSavedList(from: String, to: String): String =
+            if (!isTrustedYouTubeOrigin()) from else savedLists.rename(from, to)
+
+        @JavascriptInterface
+        fun deleteSavedList(name: String) {
+            if (isTrustedYouTubeOrigin()) savedLists.delete(name)
+        }
 
         @JavascriptInterface
         fun isVideoSaved(videoId: String): Boolean =
@@ -1936,6 +2035,27 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getAppVersionName(): String =
             if (!isTrustedYouTubeOrigin()) "" else AppUpdater.installedVersionName(this@MainActivity)
+
+        /** {"version","channel","busy","message"}; an empty version means it is still being read. */
+        @JavascriptInterface
+        fun ytDlpStatus(): String {
+            if (!isTrustedYouTubeOrigin()) return "{}"
+            val status = YtDlpUpdates.status
+            if (status == null) runOnUiThread { YtDlpUpdates.refresh(this@MainActivity) }
+            return JSONObject()
+                .put("version", status?.version.orEmpty())
+                .put("channel", status?.channel?.name.orEmpty())
+                .put("busy", status?.busy ?: false)
+                .put("message", status?.message.orEmpty())
+                .toString()
+        }
+
+        @JavascriptInterface
+        fun updateYtDlp(channel: String) {
+            if (!isTrustedYouTubeOrigin()) return
+            val chosen = YtDlpChannel.entries.firstOrNull { it.name == channel } ?: return
+            runOnUiThread { YtDlpUpdates.update(this@MainActivity, chosen) }
+        }
 
         @JavascriptInterface
         fun checkForUpdatesNow() {
@@ -2144,6 +2264,61 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        /** "ready", "loading", or "failed" when only another try can help. */
+        @JavascriptInterface
+        fun hqPlayerState(videoId: String): String {
+            if (!isTrustedYouTubeOrigin()) return "loading"
+            val url = hqUrl(videoId)
+            return when (LinkLookups.stateOf(url)) {
+                LinkLookups.State.READY -> "ready"
+                LinkLookups.State.FAILED -> "failed"
+                LinkLookups.State.LOADING -> "loading"
+                LinkLookups.State.NONE -> {
+                    // Never asked, or the links it got have expired
+                    runOnUiThread { LinkLookups.prefetch(this@MainActivity, url) }
+                    "loading"
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun retryHqPlayer(videoId: String) {
+            if (!isTrustedYouTubeOrigin()) return
+            runOnUiThread { LinkLookups.retry(this@MainActivity, hqUrl(videoId)) }
+        }
+
+        @JavascriptInterface
+        fun openHqPlayer(videoJson: String) {
+            if (!isTrustedYouTubeOrigin()) return
+            val video = webVideoFrom(videoJson) ?: return
+            runOnUiThread {
+                suppressAutoPipOnce = true
+                HqHost.play(this@MainActivity, video)
+                // Leaving HQ Player shows the watch page, not the web's own fullscreen
+                exitHtmlFullscreen()
+            }
+        }
+
+        /** Empty when no video is open on the page. */
+        @JavascriptInterface
+        fun openDownloads(videoJson: String) {
+            if (!isTrustedYouTubeOrigin()) return
+            val video = webVideoFrom(videoJson)
+            runOnUiThread {
+                suppressAutoPipOnce = true
+                HqHost.openDownloads(this@MainActivity, video)
+            }
+        }
+
+        @JavascriptInterface
+        fun openSiteAccounts() {
+            if (!isTrustedYouTubeOrigin()) return
+            runOnUiThread {
+                suppressAutoPipOnce = true
+                HqHost.openSettings(this@MainActivity)
+            }
+        }
+
         @JavascriptInterface
         fun shareText(title: String, url: String) {
             if (!isTrustedYouTubeOrigin()) return
@@ -2270,6 +2445,7 @@ class MainActivity : AppCompatActivity() {
                 playToggled || (title != currentTitle) || (author != currentAuthor) || (videoId != currentVideoId)
             val dimsChanged = (vw > 0 && vw != videoWidth) || (vh > 0 && vh != videoHeight)
             val pipChanged = metaOrStateChanged || dimsChanged || (rotDeg != lastPipRotDeg)
+            if (playToggled) com.example.core.StreamLog.add("web video playing=$playing at ${posMs.toLong() / 1000}s")
             isVideoPlaying = playing
             currentTitle = title
             currentAuthor = author
@@ -2281,6 +2457,10 @@ class MainActivity : AppCompatActivity() {
             } else {
                 currentVideoPosMs = posMs.coerceAtLeast(0L)
                 currentVideoDurMs = durMs.coerceAtLeast(0L)
+            }
+            if (metaOrStateChanged) runOnUiThread {
+                if (videoId.isBlank()) LinkLookups.forgetWanted()
+                else if (playing) LinkLookups.prefetch(this@MainActivity, hqUrl(videoId))
             }
             if (videoId.isNotBlank() && durMs > 0L && (posMs.toDouble() / durMs.toDouble()) >= 0.99) {
                 val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)

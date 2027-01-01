@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../src",
+    "crate_root": "lib.rs",
+    "crate_name": "ferrodl_kernel",
+    "edition": "2021",
+    "source_files": [
+      "lib.rs",
+      "player_fsm.rs",
+      "frame_pacer.rs",
+      "video_geom.rs",
+      "handle_math.rs"
+    ]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "frame_pacer::clamp_av_drift_us",
+      "frame_pacer::decide_frame_action",
+      "handle_math::pack_handle",
+      "handle_math::unpack_index",
+      "handle_math::unpack_generation",
+      "handle_math::next_generation",
+      "handle_math::is_slot_handle_match",
+      "player_fsm::next_phase_control",
+      "player_fsm::next_phase_epoch",
+      "player_fsm::next_surface_attached",
+      "player_fsm::next_pending_play",
+      "player_fsm::next_session_epoch",
+      "player_fsm::next_surface_epoch",
+      "player_fsm::can_present_video_scalar",
+      "player_fsm::is_current_session_epoch",
+      "player_fsm::is_current_surface_epoch",
+      "video_geom::viewport_left",
+      "video_geom::viewport_top",
+      "video_geom::is_valid_non_inverted_viewport",
+      "kernel_abi_version"
+    ]
+  },
+  "proof": {
+    "source_root": ".",
+    "sources": [
+      { "module": "Spec", "path": "Spec.lean", "role": "specification" },
+      { "module": "Proof", "path": "Proof.lean", "role": "proof" }
+    ]
+  }
+}

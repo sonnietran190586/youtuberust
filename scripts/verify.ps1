@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $node = "C:\nvm4w\nodejs\node.exe"
-$gradle = Join-Path $env:USERPROFILE ".gradle\wrapper\dists\gradle-8.14.4-bin\92wwslzcyst3phie3o264zltu\gradle-8.14.4\bin\gradle.bat"
+$gradle = Join-Path $env:USERPROFILE ".gradle\wrapper\dists\gradle-9.3.1-bin\23ovyewtku6u96viwx3xl3oks\gradle-9.3.1\bin\gradle.bat"
 $scriptsDir = Join-Path $root "source\android-app\app\src\main\assets\scripts"
 $javaDir = Join-Path $root "source\android-app\app\src\main\java"
 $mainKt = Join-Path $javaDir "com\youtuberust\android\MainActivity.kt"

@@ -29,17 +29,18 @@
       hook: '#395699',
     };
     const LABELS = {
-      sponsor: 'Tài trợ',
-      selfpromo: 'Tự quảng cáo',
-      interaction: 'Nhắc tương tác',
-      intro: 'Intro',
-      outro: 'Outro',
-      preview: 'Xem trước / Tóm tắt',
-      filler: 'Nói lan man',
-      music_offtopic: 'Ngoài âm nhạc (MV)',
-      exclusive_access: 'Độc quyền / Quà tặng',
-      hook: 'Hook / Câu dẫn',
+      sponsor: ['Tài trợ', 'Sponsor'],
+      selfpromo: ['Tự quảng cáo', 'Self-promotion'],
+      interaction: ['Nhắc tương tác', 'Interaction reminder'],
+      intro: ['Mở đầu', 'Intro'],
+      outro: ['Kết thúc', 'Outro'],
+      preview: ['Xem trước / Tóm tắt', 'Preview / Recap'],
+      filler: ['Nói lan man', 'Filler'],
+      music_offtopic: ['Ngoài âm nhạc (MV)', 'Non-music (MV)'],
+      exclusive_access: ['Độc quyền / Quà tặng', 'Exclusive access'],
+      hook: ['Câu dẫn', 'Hook'],
     };
+    const labelOf = (category) => LABELS[category]?.[window.__yrLang === 'en' ? 1 : 0] || category;
 
     if (typeof window.__yrSponsorBlockEnabled !== 'boolean') {
       window.__yrSponsorBlockEnabled = true;
@@ -118,7 +119,7 @@
         );
         const marker = document.createElement('div');
         marker.className = 'yr-sb-marker';
-        marker.title = `SponsorBlock: ${LABELS[seg.category] || seg.category}`;
+        marker.title = `SponsorBlock: ${labelOf(seg.category)}`;
         marker.style.cssText = `position:absolute;top:0;bottom:0;left:${leftPct}%;width:${widthPct}%;background:${COLORS[seg.category] || '#00d400'};opacity:0.85;pointer-events:none;z-index:45;`;
         bar.appendChild(marker);
       }
@@ -258,7 +259,7 @@
             lastSkippedKey = key;
             lastSkipAt = now;
             video.currentTime = end;
-            showToast(`SponsorBlock: Đã bỏ qua ${LABELS[seg.category] || seg.category}`);
+            showToast(`SponsorBlock: ${window.__yrLang === 'en' ? 'Skipped' : 'Đã bỏ qua'} ${labelOf(seg.category)}`);
             break;
           }
         }

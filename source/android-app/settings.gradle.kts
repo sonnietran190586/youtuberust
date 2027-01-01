@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "YoutubeRustAndroid"
-include(":app")
+include(":app", ":ferro")
